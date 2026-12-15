@@ -120,6 +120,7 @@ def invoke_configured_llm(
     system_prompt: str,
     user_prompt: str,
     conversation_history: list[dict] | None = None,
+    allow_cache: bool = True,
 ) -> tuple[str | None, str, str, bool]:
     """Call configured LLM with response caching, 429 cooldown, bounded backoff, and safe fallback."""
     prov = detect_configured_llm_provider()
@@ -128,8 +129,8 @@ def invoke_configured_llm(
             _LLM_HEALTH["fallback_count"] += 1
         return None, "degraded_deterministic_rag", "hybrid_medical_rag", False
 
-    # Short-TTL cache for identical standalone reference prompts (reduces unnecessary RPM quota usage)
-    use_cache = not bool(conversation_history)
+    # Short-TTL cache ONLY for identical standalone non-PHI reference prompts (never patient-specific answers)
+    use_cache = bool(allow_cache) and not bool(conversation_history)
     cache_key = ""
     if use_cache:
         cache_key = hashlib.sha256(f"{prov['provider']}|{prov['model']}|{user_prompt}".encode("utf-8")).hexdigest()[:32]

@@ -14,7 +14,7 @@ import {
   ShieldAlert,
   Trash2,
 } from 'lucide-react';
-import { request, stamp } from '../api';
+import { apiUrl, request, stamp } from '../api';
 
 const PRIMARY_LANGS = [
   { code: 'en', label: 'English', bcp47: 'en-IN' },
@@ -104,6 +104,7 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
   const audioPlayerRef = useRef(null);
   const lkSessionRef = useRef(null);
   const lkRoomRef = useRef(null);
+  const startingCallRef = useRef(false);
 
   useEffect(() => { callActiveRef.current = callActive; }, [callActive]);
   useEffect(() => { callPhaseRef.current = callPhase; }, [callPhase]);
@@ -219,10 +220,26 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
     if (callPhase === 'speaking') setCallPhase('idle');
   };
 
+  const releaseLiveKitMicTracks = (room) => {
+    if (!room) return;
+    try {
+      room.localParticipant?.setMicrophoneEnabled?.(false);
+    } catch {}
+    try {
+      room.localParticipant?.audioTrackPublications?.forEach((pub) => {
+        try { pub.track?.stop?.(); } catch {}
+        try { pub.track?.mediaStreamTrack?.stop?.(); } catch {}
+      });
+    } catch {}
+  };
+
   const cleanupLiveKit = async () => {
     const sess = lkSessionRef.current;
     const room = lkRoomRef.current;
+    lkSessionRef.current = null;
+    lkRoomRef.current = null;
     if (room) {
+      releaseLiveKitMicTracks(room);
       try { await room.disconnect(); } catch {}
     }
     setLkRoom(null);
@@ -243,7 +260,46 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
 
   useEffect(() => {
     loadAll();
+    const onPageHide = () => {
+      const sess = lkSessionRef.current;
+      const room = lkRoomRef.current;
+      if (room) {
+        releaseLiveKitMicTracks(room);
+        try { room.disconnect(); } catch {}
+      }
+      if (sess?.session_id) {
+        const hdrs = {};
+        if (token) hdrs.Authorization = `Bearer ${token}`;
+        if (sess.control_token) hdrs['X-Call-Control-Token'] = sess.control_token;
+        try {
+          fetch(apiUrl(`/api/insuracall/livekit/session/${sess.session_id}/end`), {
+            method: 'POST',
+            headers: hdrs,
+            keepalive: true,
+          });
+        } catch {}
+      }
+    };
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && callActiveRef.current && lkRoomRef.current) {
+        const st = lkRoomRef.current.state;
+        if (st === 'reconnecting') {
+          setCallPhase('connecting');
+          setVoiceNote('Resuming voice connection after screen unlock...');
+        } else if (st === 'connected') {
+          setCallPhase((prev) => (prev === 'connecting' ? 'listening' : prev));
+          setVoiceNote('');
+          startMicWaveform();
+        }
+      }
+    };
+    window.addEventListener('pagehide', onPageHide);
+    window.addEventListener('beforeunload', onPageHide);
+    document.addEventListener('visibilitychange', onVisibility);
     return () => {
+      window.removeEventListener('pagehide', onPageHide);
+      window.removeEventListener('beforeunload', onPageHide);
+      document.removeEventListener('visibilitychange', onVisibility);
       callActiveRef.current = false;
       isSpeakingRef.current = false;
       if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
@@ -251,9 +307,7 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
       try { audioPlayerRef.current?.pause(); audioPlayerRef.current = null; } catch {}
       try { window.speechSynthesis?.cancel(); } catch {}
       stopWaveform();
-      if (lkRoomRef.current) {
-        try { lkRoomRef.current.disconnect(); } catch {}
-      }
+      onPageHide();
     };
   }, [token]);
 
@@ -479,15 +533,23 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
           setCallPhase(msg.state);
           if (msg.barge_in) setVoiceNote('');
         } else if (msg.type === 'transcript' && msg.text) {
-          setDialogue((prev) => [
-            ...prev,
-            {
-              speaker: msg.speaker === 'user' ? 'user' : 'assistant',
-              text: msg.text,
-              lang: msg.language || lang,
-              emergency: Boolean(msg.emergency),
-            },
-          ]);
+          const spk = msg.speaker === 'user' ? 'user' : 'assistant';
+          setDialogue((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.speaker === spk && last.text === msg.text) return prev;
+            return [
+              ...prev,
+              {
+                speaker: spk,
+                text: msg.text,
+                lang: msg.language || lang,
+                emergency: Boolean(msg.emergency),
+              },
+            ];
+          });
+        } else if (msg.type === 'call_ended_limit') {
+          setVoiceNote('Call ended automatically after inactivity or max session time limit.');
+          endVoiceCall();
         } else if (msg.type === 'tts_fallback' && msg.text && !mutedRef.current) {
           speakBrowserFallback(msg.text, msg.language || lang, false);
         }
@@ -506,65 +568,74 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
   };
 
   const startVoiceCall = async () => {
-    setCallActive(true);
-    callActiveRef.current = true;
-    setCallPhase('connecting');
-    setMuted(false);
-    setDialogue([]);
-    setVoiceNote('');
+    if (startingCallRef.current || callActiveRef.current) return;
+    startingCallRef.current = true;
+    try {
+      setCallActive(true);
+      callActiveRef.current = true;
+      setCallPhase('connecting');
+      setMuted(false);
+      setDialogue([]);
+      setVoiceNote('');
 
-    // Prompt microphone permission early with echo cancellation + noise suppression
-    if (navigator.mediaDevices?.getUserMedia) {
-      try {
-        const permStream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-        });
-        permStream.getTracks().forEach((t) => t.stop());
-      } catch {
-        setShowTextPanel(true);
-        setVoiceNote('Microphone access blocked. You can still type your questions below.');
+      // Prompt microphone permission early with echo cancellation + noise suppression
+      if (navigator.mediaDevices?.getUserMedia) {
+        try {
+          const permStream = await navigator.mediaDevices.getUserMedia({
+            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          });
+          permStream.getTracks().forEach((t) => t.stop());
+        } catch {
+          setShowTextPanel(true);
+          setVoiceNote('Microphone access blocked. Allow mic permission in browser settings or use text chat below.');
+        }
       }
-    }
 
-    if (status?.livekit_enabled) {
-      try {
-        const lk = await request(
-          '/api/insuracall/livekit/session',
-          {
-            method: 'POST',
-            body: JSON.stringify({
-              language: lang,
-              voice_gender: 'female',
-              consent_transcript: Boolean(consentTranscript),
-            }),
-          },
-          token
-        );
-        const room = new Room({
-          audioCaptureDefaults: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-          adaptiveStream: true,
-          dynacast: true,
-        });
-        attachLiveKitRoomHandlers(room);
-        setLkSession(lk);
-        setLkRoom(room);
-        setCallMode('livekit');
-        return;
-      } catch (err) {
-        startBrowserFallbackCall(
-          err?.message?.includes('LiveKit')
-            ? 'Using browser voice mode while LiveKit Cloud setup is pending.'
-            : 'Using browser voice fallback.'
-        );
-        return;
+      if (status?.livekit_enabled) {
+        try {
+          const lk = await request(
+            '/api/insuracall/livekit/session',
+            {
+              method: 'POST',
+              body: JSON.stringify({
+                language: lang,
+                voice_gender: 'female',
+                consent_transcript: Boolean(consentTranscript),
+              }),
+            },
+            token
+          );
+          const room = new Room({
+            audioCaptureDefaults: {
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+            adaptiveStream: true,
+            dynacast: true,
+          });
+          attachLiveKitRoomHandlers(room);
+          setLkSession(lk);
+          setLkRoom(room);
+          setCallMode('livekit');
+          return;
+        } catch (err) {
+          const msg = err?.message || '';
+          startBrowserFallbackCall(
+            msg.includes('capacity') || msg.includes('Too many')
+              ? `${msg} Switched to browser voice fallback.`
+              : msg.includes('LiveKit')
+              ? 'Using browser voice mode while LiveKit Cloud setup is pending.'
+              : 'WebRTC unavailable — using browser voice fallback.'
+          );
+          return;
+        }
       }
-    }
 
-    startBrowserFallbackCall('');
+      startBrowserFallbackCall('');
+    } finally {
+      startingCallRef.current = false;
+    }
   };
 
   const endVoiceCall = async () => {

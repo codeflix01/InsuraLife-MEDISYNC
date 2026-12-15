@@ -14,6 +14,7 @@ from pydantic import BaseModel, Field
 
 from db import hash_password, now_iso
 from livekit_service import (
+    LiveKitQuotaError,
     get_active_livekit_agent,
     get_livekit_status,
     is_livekit_configured,
@@ -380,9 +381,10 @@ def build_insuracall_router(database, orchestrator, settings, user_from_token, b
     @router.post("/api/insuracall/livekit/session")
     async def create_livekit_voice_session(
         body: LiveKitSessionStartBody,
+        request: Request,
         authorization: str = Header(default=""),
     ):
-        """Provision a real-time LiveKit WebRTC voice room + short-lived JWT without forcing registration."""
+        """Provision a short-lived LiveKit WebRTC voice room + JWT without forcing registration."""
         if not is_livekit_configured(settings):
             raise HTTPException(
                 503,
@@ -392,17 +394,23 @@ def build_insuracall_router(database, orchestrator, settings, user_from_token, b
                 },
             )
         user_row = _optional_caller_user(authorization)
-        return await start_livekit_call_session(
-            database=database,
-            orchestrator=orchestrator,
-            settings=settings,
-            user_row=user_row,
-            language=body.language,
-            voice_gender=body.voice_gender,
-            consent_transcript=bool(body.consent_transcript and user_row),
-            build_dashboard_fn=build_dashboard_fn,
-            spawn_agent=True,
-        )
+        fwd = (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+        client_ip = fwd or (request.client.host if request.client else "unknown")
+        try:
+            return await start_livekit_call_session(
+                database=database,
+                orchestrator=orchestrator,
+                settings=settings,
+                user_row=user_row,
+                language=body.language,
+                voice_gender=body.voice_gender,
+                consent_transcript=bool(body.consent_transcript and user_row),
+                build_dashboard_fn=build_dashboard_fn,
+                spawn_agent=True,
+                client_ip=client_ip,
+            )
+        except LiveKitQuotaError as exc:
+            raise HTTPException(429, str(exc)) from exc
 
     @router.post("/api/insuracall/livekit/session/{session_id}/language")
     async def switch_livekit_session_language(
@@ -449,7 +457,7 @@ def build_insuracall_router(database, orchestrator, settings, user_from_token, b
         x_call_control_token: str = Header(default="", alias="X-Call-Control-Token"),
     ):
         _authorize_livekit_session(session_id, authorization, x_call_control_token)
-        return await stop_livekit_call_session(database, session_id)
+        return await stop_livekit_call_session(database, session_id, settings=settings)
 
     @router.post("/api/insuracall/local-session")
     def start_local_pipeline_session(body: StartCallTestBody, user: dict = Depends(user_from_token)):

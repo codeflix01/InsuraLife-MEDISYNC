@@ -212,3 +212,174 @@ def test_cors_allows_livekit_call_control_header():
     assert resp.status_code == 200
     allowed = resp.headers.get("access-control-allow-headers", "").lower()
     assert "x-call-control-token" in allowed
+
+
+def test_livekit_guest_rate_limit_and_short_ttl(tmp_path):
+    from livekit_service import (
+        GUEST_SESSIONS_PER_10M,
+        LIVEKIT_TOKEN_TTL_MINUTES,
+        LiveKitQuotaError,
+        reset_livekit_rate_limits_for_tests,
+    )
+
+    reset_livekit_rate_limits_for_tests()
+    s = _dummy_settings(
+        database_url="",
+        state_dir=tmp_path,
+        db_path=tmp_path / "lk_quota.db",
+        files_dir=tmp_path / "files",
+        livekit_url="wss://medisync-test.livekit.cloud",
+        livekit_api_key="APIkeyTest123",
+        livekit_api_secret="SecretValueMustNeverLeakToFrontend1234567890",
+        jwt_secret="jwt-secret-for-test-only",
+    )
+    db = Database(s)
+    assert LIVEKIT_TOKEN_TTL_MINUTES == 15
+
+    async def _run():
+        created = []
+        for _ in range(GUEST_SESSIONS_PER_10M):
+            out = await start_livekit_call_session(
+                database=db,
+                orchestrator=None,
+                settings=s,
+                user_row=None,
+                language="hi",
+                spawn_agent=False,
+                client_ip="198.51.100.42",
+            )
+            created.append(out)
+        with pytest.raises(LiveKitQuotaError):
+            await start_livekit_call_session(
+                database=db,
+                orchestrator=None,
+                settings=s,
+                user_row=None,
+                language="hi",
+                spawn_agent=False,
+                client_ip="198.51.100.42",
+            )
+        for item in created:
+            await stop_livekit_call_session(db, item["session_id"])
+
+    asyncio.run(_run())
+
+
+def test_duplicate_utterance_and_emergency_during_llm_outage(tmp_path, monkeypatch):
+    from insuracall import process_insuracall_turn
+    from response_validator import invoke_configured_llm
+
+    s = _dummy_settings(
+        database_url="",
+        state_dir=tmp_path,
+        db_path=tmp_path / "lk_dedup.db",
+        files_dir=tmp_path / "files",
+        livekit_url="wss://medisync-test.livekit.cloud",
+        livekit_api_key="APIkeyTest123",
+        livekit_api_secret="SecretValueMustNeverLeakToFrontend1234567890",
+        jwt_secret="jwt-secret-for-test-only",
+    )
+    db = Database(s)
+
+    # Simulate LLM outage cleanly — emergency screening must still trigger 112/108
+    monkeypatch.setenv("GEMINI_API_KEY", "")
+    monkeypatch.setenv("LLM_API_KEY", "")
+
+    async def _run():
+        sess = await start_livekit_call_session(
+            database=db, orchestrator=None, settings=s, user_row=None, language="en", spawn_agent=False, client_ip="198.51.100.99"
+        )
+        agent = LiveKitVoiceSessionAgent(
+            session_id=sess["session_id"],
+            room_name=sess["room_name"],
+            livekit_url=s.livekit_url,
+            agent_token="unused",
+            database=db,
+            orchestrator=None,
+            settings=s,
+            language="en",
+        )
+        emitted: list[dict] = []
+
+        async def _capture(payload: dict):
+            emitted.append(payload)
+
+        agent._emit_data = _capture  # type: ignore[method-assign]
+        await agent.handle_user_utterance("severe chest pain and unconscious", "en")
+        # Immediate duplicate within 1.5s must be ignored cleanly
+        await agent.handle_user_utterance("severe chest pain and unconscious", "en")
+
+        user_msgs = [m for m in emitted if m.get("type") == "transcript" and m.get("speaker") == "user"]
+        bot_msgs = [m for m in emitted if m.get("type") == "transcript" and m.get("speaker") == "assistant"]
+        assert len(user_msgs) == 1
+        assert len(bot_msgs) == 1
+        assert bot_msgs[0]["emergency"] is True
+        assert "112" in bot_msgs[0]["text"]
+
+        # Unauthenticated session attempting private records must be blocked cleanly
+        phi_attempt = process_insuracall_turn(
+            database=db,
+            orchestrator=None,
+            session_id=sess["session_id"],
+            caller_text="read my medical report and passport",
+            requested_language="en",
+        )
+        assert phi_attempt["intent"] == "AUTH_REQUIRED_FOR_PHI"
+
+        # Cache bypass check: allow_cache=False never writes to global LLM cache
+        _txt, method, _mdl, _live = invoke_configured_llm(
+            system_prompt="s", user_prompt="private-patient-unique-test-991", allow_cache=False
+        )
+        assert "cached" not in method
+        await stop_livekit_call_session(db, sess["session_id"])
+
+    asyncio.run(_run())
+
+
+def test_cross_user_isolation_in_livekit_conversations(tmp_path):
+    from db import hash_password, now_iso
+    from insuracall import get_temp_call_context, process_insuracall_turn
+
+    s = _dummy_settings(
+        database_url="",
+        state_dir=tmp_path,
+        db_path=tmp_path / "lk_iso.db",
+        files_dir=tmp_path / "files",
+        livekit_url="wss://medisync-test.livekit.cloud",
+        livekit_api_key="APIkeyTest123",
+        livekit_api_secret="SecretValueMustNeverLeakToFrontend1234567890",
+        jwt_secret="jwt-secret-for-test-only",
+    )
+    db = Database(s)
+    with db.connect() as con:
+        con.execute(
+            "INSERT INTO users(id, username, passhash, role, display_name, created_at) VALUES (?,?,?,?,?,?)",
+            (101, "alice_lk", hash_password("AlicePass#123"), "customer", "Alice", now_iso()),
+        )
+        con.execute(
+            "INSERT INTO users(id, username, passhash, role, display_name, created_at) VALUES (?,?,?,?,?,?)",
+            (202, "bob_lk", hash_password("BobPass#123"), "customer", "Bob", now_iso()),
+        )
+
+    async def _run():
+        s1 = await start_livekit_call_session(
+            database=db, orchestrator=None, settings=s, user_row={"id": 101, "display_name": "Alice"}, language="en", spawn_agent=False
+        )
+        s2 = await start_livekit_call_session(
+            database=db, orchestrator=None, settings=s, user_row={"id": 202, "display_name": "Bob"}, language="hi", spawn_agent=False
+        )
+        process_insuracall_turn(
+            database=db,
+            orchestrator=None,
+            session_id=s1["session_id"],
+            caller_text="I have mild fever",
+            requested_language="en",
+        )
+        ctx2 = get_temp_call_context(s2["session_id"])
+        assert ctx2 == []
+        # Cross-session control tokens must NOT cross-authorize
+        assert not verify_session_control_token(s1["control_token"], s2["session_id"], s.jwt_secret)
+        await stop_livekit_call_session(db, s1["session_id"])
+        await stop_livekit_call_session(db, s2["session_id"])
+
+    asyncio.run(_run())

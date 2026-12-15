@@ -1,10 +1,11 @@
 """InsuraCall Real-Time LiveKit WebRTC Voice Agent (Gemini + 8 Specialist Agents + Sarvam AI).
 
-Supports two execution modes:
-1. Embedded async room agent (`LiveKitVoiceSessionAgent`) launched per active call from FastAPI
-   for zero-extra-service single-container Railway deployment.
-2. Standalone `livekit-agents` worker (`run_livekit_agents_worker`) using `livekit.agents.cli`
-   if deployed horizontally on dedicated worker nodes.
+Audio Streaming Model (explicit distinction):
+- WebRTC transport (`livekit.rtc`): continuous bidirectional 20ms PCM audio streaming with live RMS
+  Voice Activity Detection (VAD), end-of-utterance (EOU) silence detection (~440ms), and hardware
+  playback queue cancellation (`clear_queue`) for caller barge-in.
+- Speech Recognition (Sarvam `saarika:v2.5`): **buffered turn-by-turn streaming** (each complete
+  VAD utterance is flushed to Sarvam WSS/HTTP upon EOU detection), NOT continuous word-by-word ASR.
 """
 from __future__ import annotations
 
@@ -90,6 +91,9 @@ class LiveKitVoiceSessionAgent:
         voice_gender: str = "female",
         build_dashboard_fn: Callable[[dict], dict] | None = None,
         on_close: Callable[[str], None] | None = None,
+        max_duration_seconds: int = 600,
+        abandoned_join_timeout_seconds: int = 45,
+        on_room_cleanup: Callable[[str], Any] | None = None,
     ) -> None:
         self.session_id = session_id
         self.room_name = room_name
@@ -102,6 +106,9 @@ class LiveKitVoiceSessionAgent:
         self.voice_gender = voice_gender
         self.build_dashboard_fn = build_dashboard_fn
         self.on_close = on_close
+        self.max_duration_seconds = max_duration_seconds
+        self.abandoned_join_timeout_seconds = abandoned_join_timeout_seconds
+        self.on_room_cleanup = on_room_cleanup
 
         self.room = rtc.Room()
         self.audio_source = rtc.AudioSource(AGENT_SAMPLE_RATE, AGENT_NUM_CHANNELS)
@@ -110,10 +117,15 @@ class LiveKitVoiceSessionAgent:
         self._stop_event = asyncio.Event()
         self._playback_cancel = asyncio.Event()
         self._playback_task: asyncio.Task | None = None
+        self._playback_gen = 0
         self._track_tasks: set[asyncio.Task] = set()
         self._is_speaking = False
         self._turn_lock = asyncio.Lock()
+        self._started_at = time.monotonic()
         self._last_activity = time.monotonic()
+        self._caller_joined = False
+        self._last_utterance_text = ""
+        self._last_utterance_ts = 0.0
 
     async def _emit_data(self, payload: dict[str, Any]) -> None:
         """Send JSON state or live transcript updates over the LiveKit data channel."""
@@ -130,6 +142,7 @@ class LiveKitVoiceSessionAgent:
 
     async def cancel_playback(self, notify_barge_in: bool = False) -> None:
         """Interrupt active TTS audio playback cleanly on caller speech or hangup."""
+        self._playback_gen += 1
         self._playback_cancel.set()
         self._is_speaking = False
         try:
@@ -146,13 +159,13 @@ class LiveKitVoiceSessionAgent:
         if notify_barge_in:
             await self._set_state("listening", barge_in=True)
 
-    async def _speak_text(self, text: str, lang: str) -> None:
+    async def _speak_text(self, text: str, lang: str, playback_gen: int) -> None:
         """Synthesize Sarvam AI voice audio and stream 20ms frames into LiveKit AudioSource."""
         self._playback_cancel.clear()
         self._is_speaking = True
         await self._set_state("speaking")
         tts_b64, tts_status = await call_sarvam_tts_async(text, lang, self.voice_gender, self.settings)
-        if self._playback_cancel.is_set() or self._stop_event.is_set():
+        if playback_gen != self._playback_gen or self._playback_cancel.is_set() or self._stop_event.is_set():
             self._is_speaking = False
             return
 
@@ -165,7 +178,7 @@ class LiveKitVoiceSessionAgent:
         frames = await asyncio.to_thread(decode_wav_b64_to_pcm24k_frames, tts_b64)
         try:
             for pcm_frame in frames:
-                if self._playback_cancel.is_set() or self._stop_event.is_set():
+                if playback_gen != self._playback_gen or self._playback_cancel.is_set() or self._stop_event.is_set():
                     break
                 frame = rtc.AudioFrame(
                     data=pcm_frame,
@@ -179,20 +192,29 @@ class LiveKitVoiceSessionAgent:
             raise
         finally:
             self._is_speaking = False
-            if not self._playback_cancel.is_set() and not self._stop_event.is_set():
+            if playback_gen == self._playback_gen and not self._playback_cancel.is_set() and not self._stop_event.is_set():
                 await self._set_state("listening")
 
     def _start_playback(self, text: str, lang: str) -> None:
+        self._playback_gen += 1
+        gen = self._playback_gen
         if self._playback_task and not self._playback_task.done():
             self._playback_task.cancel()
-        self._playback_task = asyncio.create_task(self._speak_text(text, lang))
+        self._playback_task = asyncio.create_task(self._speak_text(text, lang, gen))
 
     async def handle_user_utterance(self, user_text: str, lang_hint: str | None = None) -> None:
         """Execute safety screening + 8-agent RAG turn and stream spoken reply back."""
         clean = (user_text or "").strip()
         if not clean or self._stop_event.is_set():
             return
-        self._last_activity = time.monotonic()
+        now_m = time.monotonic()
+        # Prevent duplicate turns from double-taps or back-to-back identical buffers
+        if clean == self._last_utterance_text and (now_m - self._last_utterance_ts) < 1.5:
+            return
+        self._last_utterance_text = clean
+        self._last_utterance_ts = now_m
+        self._last_activity = now_m
+        self._caller_joined = True
         req_lang = lang_hint if (lang_hint in SUPPORTED_LANG_CODES) else self.language
 
         async with self._turn_lock:
@@ -313,8 +335,14 @@ class LiveKitVoiceSessionAgent:
 
     async def run(self) -> None:
         """Connect to the LiveKit room, greet caller, and process bidirectional audio until end/disconnect."""
+        @self.room.on("participant_connected")
+        def _on_participant_joined(_participant: rtc.RemoteParticipant):
+            self._caller_joined = True
+            self._last_activity = time.monotonic()
+
         @self.room.on("track_subscribed")
         def _on_track_subscribed(track: rtc.Track, publication: rtc.RemoteTrackPublication, participant: rtc.RemoteParticipant):
+            self._caller_joined = True
             if track.kind == rtc.TrackKind.KIND_AUDIO:
                 t = asyncio.create_task(self._consume_remote_audio_track(track))
                 self._track_tasks.add(t)
@@ -353,7 +381,15 @@ class LiveKitVoiceSessionAgent:
             self._start_playback(greeting, self.language)
 
             while not self._stop_event.is_set():
-                if time.monotonic() - self._last_activity > 1800:  # 30m max idle safeguard
+                now_m = time.monotonic()
+                if (not self._caller_joined) and (now_m - self._started_at > self.abandoned_join_timeout_seconds):
+                    await self._emit_data({"type": "call_ended_limit", "reason": "abandoned_no_caller"})
+                    break
+                if now_m - self._started_at > self.max_duration_seconds:
+                    await self._emit_data({"type": "call_ended_limit", "reason": "max_duration_reached"})
+                    break
+                if now_m - self._last_activity > 300:  # 5m inactivity safeguard
+                    await self._emit_data({"type": "call_ended_limit", "reason": "idle_timeout"})
                     break
                 await asyncio.sleep(1.0)
         except asyncio.CancelledError:
@@ -382,6 +418,13 @@ class LiveKitVoiceSessionAgent:
                 (now_iso(), self.session_id),
             )
         clear_temp_call_context(self.session_id)
+        if self.on_room_cleanup:
+            try:
+                maybe_coro = self.on_room_cleanup(self.room_name)
+                if asyncio.iscoroutine(maybe_coro):
+                    await maybe_coro
+            except Exception:
+                pass
         if self.on_close:
             try:
                 self.on_close(self.session_id)

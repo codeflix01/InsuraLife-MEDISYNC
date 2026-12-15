@@ -1250,6 +1250,7 @@ def _call_configured_llm(
     prompt: str,
     system_prompt: str,
     conversation_history: list[dict] | None = None,
+    allow_cache: bool = True,
 ) -> tuple[str | None, str, str]:
     """Call configured LLM (Gemini, OpenAI-compatible, or local Ollama) cleanly. Returns (text, method, model_name)."""
     from response_validator import invoke_configured_llm
@@ -1258,6 +1259,7 @@ def _call_configured_llm(
         system_prompt=system_prompt,
         user_prompt=prompt,
         conversation_history=conversation_history,
+        allow_cache=allow_cache,
     )
     return txt, method, model_name
 
@@ -1482,7 +1484,13 @@ def answer(
             "4. Base every statement strictly on the verified facts below; state clearly when evidence is unavailable."
         )
         user_prompt = f"VERIFIED ACCOUNT FACTS:\n{context_case}\n\nVERIFIED REFERENCES:\n{context_kb}\n\nUser Question: {q_clean}\nAnswer:"
-        llm_text, llm_method, llm_model = _call_configured_llm(user_prompt, sys_prompt, conversation_history=conversation_history)
+        is_personalized = bool(_has_account_records or _asks_personal_account or _positive_tool_facts or dashboard.get("patient", {}).get("id"))
+        llm_text, llm_method, llm_model = _call_configured_llm(
+            user_prompt,
+            sys_prompt,
+            conversation_history=conversation_history,
+            allow_cache=not is_personalized,
+        )
         raw_out = _strip_internal_markers(llm_text or concise_answer)
         if UNSAFE_DIAGNOSIS_OR_PRESCRIPTION_RE.search(raw_out):
             raw_out = UNSAFE_DIAGNOSIS_OR_PRESCRIPTION_RE.sub("[professional physician review required]", raw_out)
