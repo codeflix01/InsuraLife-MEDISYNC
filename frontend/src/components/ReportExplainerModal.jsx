@@ -5,6 +5,12 @@ import { apiUrl, request, tag } from '../api';
 
 const BCP47 = { en: 'en-IN', hi: 'hi-IN', mr: 'mr-IN', ta: 'ta-IN' };
 
+function fmtPct(raw) {
+  const n = Number(raw || 0);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n > 1 ? Math.min(100, n) : n * 100);
+}
+
 export default function ReportExplainerModal({ docId, token, onClose }) {
   const [lang, setLang] = useState('en');
   const [data, setData] = useState(null);
@@ -104,7 +110,7 @@ export default function ReportExplainerModal({ docId, token, onClose }) {
             </div>
 
             <div className="dti-strip" style={{ gridTemplateColumns: 'repeat(4, minmax(0, 1fr))' }}>
-              <div><span>Extraction Confidence</span><b>{Math.round((data.extraction_confidence || 0) * 100)}%</b></div>
+              <div><span>Extraction Confidence</span><b>{fmtPct(data.extraction_confidence)}%</b></div>
               <div><span>DTI Score</span><b>{data.dti_score ?? '—'}/100</b></div>
               <div><span>Out-of-Range Items</span><b>{data.out_of_range_count} / {data.parameters_count}</b></div>
               <div><span>Document Authenticity</span><b>{data.document_authenticity_status}</b></div>
@@ -140,7 +146,7 @@ export default function ReportExplainerModal({ docId, token, onClose }) {
                     <tr key={idx}>
                       <td>
                         <b>{p.name}</b>
-                        <div className="small muted">Conf: {Math.round((p.extraction_confidence || 0) * 100)}%</div>
+                        <div className="small muted">Conf: {fmtPct(p.extraction_confidence)}%</div>
                       </td>
                       <td><b>{p.original_value} {p.unit}</b></td>
                       <td className="small">{p.lab_reference_range}</td>

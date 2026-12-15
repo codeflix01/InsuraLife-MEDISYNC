@@ -4,8 +4,8 @@ import { request, stamp } from '../api';
 import { loadOfflineSnapshot, saveOfflineSnapshot } from '../offlineStore';
 import InsuraMapView from './InsuraMapView';
 
-export default function SchemesAndCare({ token, busy, run, setNotice }) {
-  const [tab, setTab] = useState('schemes'); // schemes | care
+export default function SchemesAndCare({ token, busy, run, setNotice, initialTab = 'care' }) {
+  const [tab, setTab] = useState(initialTab); // care | schemes
   const [lang, setLang] = useState('en');
   const [stateFilter, setStateFilter] = useState('Maharashtra');
   const [income, setIncome] = useState('180000');
@@ -70,6 +70,12 @@ export default function SchemesAndCare({ token, busy, run, setNotice }) {
   };
 
   useEffect(() => {
+    if (initialTab === 'care' || initialTab === 'schemes') {
+      setTab(initialTab);
+    }
+  }, [initialTab]);
+
+  useEffect(() => {
     loadSchemes();
     loadCare();
   }, [token]);
@@ -91,8 +97,8 @@ export default function SchemesAndCare({ token, busy, run, setNotice }) {
       <div className="sectionhead">
         <div className="section-icon"><Landmark size={21} /></div>
         <div style={{ flex: 1 }}>
-          <h2>Government Health Schemes &amp; PHC/Doctor Connectivity</h2>
-          <p>Evidence-grounded PM-JAY, ABDM, Jan Aushadhi &amp; state schemes with official citations, plus local PHC/CHC discovery and appointment requests.</p>
+          <h2>{tab === 'care' ? 'Find Hospitals, Doctors & Clinics' : 'Government Health Schemes'}</h2>
+          <p>{tab === 'care' ? 'Search nearby hospitals and clinics on Google Maps, view directions, and request appointments.' : 'Check PM-JAY, ABDM, Jan Aushadhi, and state schemes with official source links.'}</p>
         </div>
         <select value={lang} onChange={(e) => setLang(e.target.value)} style={{ width: 'auto', padding: '8px 10px' }}>
           <option value="en">English</option>
@@ -103,11 +109,11 @@ export default function SchemesAndCare({ token, busy, run, setNotice }) {
       </div>
 
       <div className="segmented-bar">
-        <button type="button" className={tab === 'schemes' ? 'active' : ''} onClick={() => setTab('schemes')}>
-          Government Health Schemes (RAG)
-        </button>
         <button type="button" className={tab === 'care' ? 'active' : ''} onClick={() => setTab('care')}>
-          InsuraMap Healthcare Discovery &amp; Appointments
+          Nearby Hospitals &amp; Appointments
+        </button>
+        <button type="button" className={tab === 'schemes' ? 'active' : ''} onClick={() => setTab('schemes')}>
+          Government Health Schemes
         </button>
       </div>
 

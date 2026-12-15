@@ -556,3 +556,162 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
 }
+
+/* Consumer-first Home Hero, InsuraCall, Emergency Banner & More Hub */
+.hero-consumer {
+  background: linear-gradient(135deg, #246563 0%, #3E8483 100%);
+  color: #FFFFFF;
+  border-radius: 22px;
+  padding: 26px 26px 24px;
+  box-shadow: 0 12px 30px rgba(36, 101, 99, 0.16);
+}
+.hero-consumer .hero-kicker {
+  font-size: 13px;
+  font-weight: 700;
+  color: rgba(255, 255, 255, 0.92);
+  margin-bottom: 4px;
+}
+.hero-consumer h2 {
+  color: #FFFFFF;
+  font-size: 24px;
+  font-weight: 800;
+  margin: 0 0 6px;
+}
+.hero-consumer p {
+  color: rgba(255, 255, 255, 0.9);
+  margin: 0 0 18px;
+  font-size: 14px;
+}
+.hero-dual-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.hero-action-tile {
+  border: 0;
+  border-radius: 16px;
+  padding: 18px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 800;
+  font-family: 'Manrope', sans-serif;
+  min-height: 92px;
+  transition: transform 0.16s, box-shadow 0.16s, background 0.16s;
+}
+.hero-action-tile:hover { transform: translateY(-2px); box-shadow: 0 8px 20px rgba(0, 0, 0, 0.12); }
+.hero-action-tile.call-tile { background: #F6A17C; color: #1E282C; }
+.hero-action-tile.ask-tile { background: #FFFFFF; color: #246563; }
+
+.sos-banner-btn {
+  width: 100%;
+  border: 1px solid #F7CACA;
+  background: #FDECEC;
+  color: #B91C1C;
+  border-radius: 16px;
+  padding: 16px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 800;
+  font-size: 15px;
+  transition: background 0.15s, transform 0.15s;
+}
+.sos-banner-btn:hover { background: #FADCDC; transform: translateY(-1px); }
+
+.insuracall-card {
+  background: #FFFFFF;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  padding: 32px 26px;
+  max-width: 680px;
+  margin: 0 auto;
+  text-align: center;
+  box-shadow: var(--shadow-soft);
+}
+.insuracall-orb {
+  width: 82px;
+  height: 82px;
+  border-radius: 999px;
+  background: #E8F2F2;
+  color: #246563;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin: 14px auto 16px;
+  transition: transform 0.2s, box-shadow 0.2s, background 0.2s;
+}
+.insuracall-orb.live {
+  background: #246563;
+  color: #FFFFFF;
+  box-shadow: 0 0 0 10px rgba(71, 143, 142, 0.18);
+}
+.lang-pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: #F7FAFA;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  margin-bottom: 16px;
+}
+.lang-pill-btn {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 13.5px;
+  padding: 7px 14px;
+  border-radius: 999px;
+}
+.lang-pill-btn.active {
+  background: var(--teal-soft);
+  border-color: var(--teal);
+  color: var(--teal-deep);
+}
+.insuracall-primary-btn {
+  width: 100%;
+  border: 0;
+  border-radius: 999px;
+  padding: 15px 24px;
+  font-size: 16px;
+  font-weight: 800;
+  background: var(--teal-deep);
+  color: #FFFFFF;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+}
+.insuracall-primary-btn:hover:not(:disabled) { background: #1C514F; }
+
+.more-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.more-tile {
+  border: 1px solid var(--border);
+  background: #FFFFFF;
+  border-radius: 14px;
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+}
+.more-tile:hover { border-color: var(--teal); background: #F8FCFC; }
+.more-tile b { display: block; font-size: 14px; color: var(--ink); }
+.more-tile span { display: block; font-size: 12px; color: var(--ink-muted); }
+
+@media (max-width: 768px) {
+  .more-grid { grid-template-columns: 1fr; }
+  .hero-consumer { padding: 20px 16px; }
+  .insuracall-card { padding: 24px 16px; }
+}

@@ -70,6 +70,19 @@ PARAMETER_PLAIN_HINTS: dict[str, dict[str, str]] = {
 }
 
 
+def _conf_ratio(raw: Any) -> float:
+    """Normalize confidence scores stored as either 0..1 ratios or 0..100 percentages into 0.0..1.0."""
+    try:
+        v = float(raw or 0.0)
+    except (TypeError, ValueError):
+        return 0.0
+    if v <= 0.0:
+        return 0.0
+    if v > 1.0:
+        v = min(100.0, v) / 100.0
+    return round(min(1.0, v), 3)
+
+
 def _flag_label(flag: str, lang: str) -> str:
     f = str(flag or "UNSPECIFIED").upper()
     labels = {
@@ -127,7 +140,7 @@ def explain_medical_report(
         unit = ef.get("source_unit") or ef.get("normalized_unit") or ""
         ref_range = ef.get("reference_interval") or ""
         flag = str(ef.get("abnormal_flag") or "UNSPECIFIED").upper()
-        conf = ef.get("confidence", ver.get("extraction_confidence", 0.0))
+        conf = _conf_ratio(ef.get("extraction_confidence", ef.get("confidence", ver.get("extraction_confidence", 0.0))))
 
         # Never fabricate reference ranges
         ref_display = ref_range if ref_range else "Not provided on original document"
@@ -180,7 +193,7 @@ def explain_medical_report(
     if not doctor_questions:
         doctor_questions.append("Are these extracted report values within safe targets for my age and medical history?")
 
-    ext_conf = ver.get("extraction_confidence", 0.0)
+    ext_conf = _conf_ratio(ver.get("extraction_confidence", 0.0))
     auth_status = ver.get("status", "SOURCE_UNVERIFIED")
     authenticity_note = (
         "Source issuer independently verified."
@@ -192,7 +205,7 @@ def explain_medical_report(
         "en": (
             f"Reviewed {len(explained_params)} extracted medical parameters from {doc_row.get('name') or 'report'}. "
             f"{len(out_of_range)} parameter(s) were flagged outside the lab-printed reference range. "
-            f"Extraction confidence: {round(float(ext_conf) * 100)}%. {authenticity_note}"
+            f"Extraction confidence: {round(ext_conf * 100)}%. {authenticity_note}"
         ),
         "hi": (
             f"रिपोर्ट से {len(explained_params)} मेडिकल पैरामीटर निकाले गए। "
@@ -260,7 +273,7 @@ def explain_medical_report(
         "report_date": meta.get("primary_report_date"),
         "issuer_detected": meta.get("detected_issuer_name") or "Not specified on report",
         "language": lang,
-        "extraction_confidence": round(float(ext_conf or 0.0), 3),
+        "extraction_confidence": ext_conf,
         "dti_score": dti.get("dti_score"),
         "document_authenticity_status": auth_status,
         "offline_verification_passed": bool(ov.get("passed")),
@@ -294,7 +307,7 @@ def generate_medical_explainer_pdf(explanation: dict, patient_name: str = "") ->
             styles["Normal"],
         ),
         Paragraph(
-            f"Extraction Confidence: {round(float(explanation.get('extraction_confidence', 0)) * 100)}% | "
+            f"Extraction Confidence: {round(_conf_ratio(explanation.get('extraction_confidence', 0)) * 100)}% | "
             f"Authenticity Status: {explanation.get('document_authenticity_status', '')}",
             styles["Normal"],
         ),
@@ -309,7 +322,7 @@ def generate_medical_explainer_pdf(explanation: dict, patient_name: str = "") ->
             f"{p.get('original_value', '')} {p.get('unit', '')}".strip()[:22],
             str(p.get("lab_reference_range", ""))[:26],
             str(p.get("abnormal_flag", "")),
-            f"{round(float(p.get('extraction_confidence', 0)) * 100)}%",
+            f"{round(_conf_ratio(p.get('extraction_confidence', 0)) * 100)}%",
         ])
     if len(rows) > 1:
         tbl = Table(rows, colWidths=[145, 95, 130, 75, 65])

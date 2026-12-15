@@ -345,6 +345,7 @@ class ChatBody(BaseModel):
     conversation_id: str | None = None
     confirm_action: dict | None = None
     language: str | None = Field(default=None, pattern=r"^(en|hi|mr|ta|te|kn|ml|gu|bn|pa|or)$")
+    voice_mode: bool = False
 
 
 class ProfileUpdateBody(BaseModel):
@@ -3658,7 +3659,7 @@ def chat(
         for mr in mem_rows:
             conv_hist.append({"role": "system", "content": f"Remembered user context ({mr['fact_key']}): {mr['fact_value']}"})
 
-    result = answer(body.question, dash, language=body.language, conversation_history=conv_hist)
+    result = answer(body.question, dash, language=body.language, conversation_history=conv_hist, voice_mode=body.voice_mode)
     if executed_action:
         result["executed_action"] = executed_action
         result["proposed_action"] = None

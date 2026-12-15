@@ -15,10 +15,13 @@ import {
   FileUp,
   HeartPulse,
   HelpCircle,
+  Hospital,
   LayoutDashboard,
   LockKeyhole,
   LogOut,
+  MessageCircle,
   PhoneCall,
+  Wallet,
   RefreshCw,
   ScanText,
   Server,
@@ -2214,7 +2217,8 @@ export default function App() {
   const [largeText, setLargeText] = useState(false);
   const [prefs, setPrefs] = useState(null);
   const [onbForm, setOnbForm] = useState({ emergency_contact_name: '', emergency_contact_phone: '', blood_group: '', allergies: '' });
-  const [moreOpen, setMoreOpen] = useState(false);
+  const [myHealthTab, setMyHealthTab] = useState('passport');
+  const [showAdvancedMore, setShowAdvancedMore] = useState(false);
   const effectiveOnline = isOnline && !simulatedOffline;
   const [dash, setDash] = useState(null);
   const [agentStatus, setAgentStatus] = useState(null);
@@ -2336,13 +2340,10 @@ export default function App() {
             group: 'ASHA WORKFLOWS',
             items: [
               ['asha', Users, 'ASHA Portal'],
-              ['assistant', Mic, 'AI Health Assistant'],
-              ['insuracall', PhoneCall, 'InsuraCall AI'],
-              ['careloop', RefreshCw, 'CareLoop & Offline'],
-              ['schemes', Landmark, 'Government Schemes'],
-              ['benchmarks', Award, 'Benchmarks & Feedback'],
-              ['support', HelpCircle, 'Support & Help'],
-              ['settings', Settings, 'Settings'],
+              ['assistant', Bot, 'AI Assistant'],
+              ['findcare', Hospital, 'Find Healthcare'],
+              ['myhealth', HeartPulse, 'My Health'],
+              ['more', MoreHorizontal, 'More'],
             ],
           },
         ]
@@ -2352,39 +2353,59 @@ export default function App() {
             group: 'CLINICAL PORTAL',
             items: [
               ['doctor', Stethoscope, 'Doctor Portal'],
-              ['agents', Cpu, 'AI Intelligence'],
-              ['insuracall', PhoneCall, 'InsuraCall AI'],
-              ['schemes', Landmark, 'Doctors & Schemes'],
-              ['benchmarks', Award, 'Benchmarks & Feedback'],
-              ['support', HelpCircle, 'Support & Help'],
-              ['settings', Settings, 'Settings'],
+              ['assistant', Bot, 'AI Assistant'],
+              ['findcare', Hospital, 'Find Healthcare'],
+              ['agents', Cpu, 'AI Evidence'],
+              ['more', MoreHorizontal, 'More'],
             ],
           },
         ]
       : [
           {
-            group: 'MAIN',
+            group: 'PATIENT NAVIGATION',
             items: [
-              ['overview', LayoutDashboard, 'Overview'],
-              ['assistant', Mic, 'AI Health Assistant'],
-              ['insuracall', PhoneCall, 'InsuraCall AI'],
-              ['passport', ShieldCheck, 'Health Passport'],
-              ['documents', FileSearch2, 'Medical Intelligence'],
-              ['caretwin', Scale, 'CareTwin AI'],
-              ['family', Users, 'Family Health'],
-              ['schemes', Landmark, 'Find Healthcare & Schemes'],
-              ['finance', BarChart3, 'InsuraFinance'],
-              ['careloop', RefreshCw, 'CareLoop & Offline'],
-              ['agents', Cpu, 'AI Intelligence'],
-              ['decisions', Activity, 'Coverage Decisions'],
-              ['claims', ClipboardCheck, 'Claims Pre-Check'],
-              ['benchmarks', Award, 'Benchmarks & Feedback'],
-              ['support', HelpCircle, 'Support & Help'],
-              ['settings', Settings, 'Settings'],
+              ['overview', Home, 'Home'],
+              ['assistant', Bot, 'AI Assistant'],
+              ['findcare', Hospital, 'Find Healthcare'],
+              ['myhealth', HeartPulse, 'My Health'],
+              ['more', MoreHorizontal, 'More'],
             ],
           },
         ];
   const menus = menuGroups.flatMap((g) => g.items);
+  const VIEW_TITLES = {
+    overview: 'How can we help you?',
+    assistant: 'AI Assistant',
+    insuracall: 'InsuraCall AI',
+    findcare: 'Find Healthcare',
+    schemes: 'Government Health Schemes',
+    myhealth: 'My Health',
+    passport: 'Health Passport',
+    documents: 'Medical Reports',
+    family: 'Family Health',
+    careloop: 'CareLoop & Follow-ups',
+    caretwin: 'Compare Care Costs',
+    finance: 'InsuraFinance',
+    decisions: 'Coverage Decisions',
+    claims: 'Claims Assistance',
+    personal: 'Profile Details',
+    more: 'More Services',
+    agents: 'AI Evidence & Execution',
+    benchmarks: 'Benchmarks & Feedback',
+    asha: 'ASHA Worker Portal',
+    doctor: 'Doctor Portal',
+    emergency: 'Emergency SOS',
+    support: 'Support & Help',
+    settings: 'Settings & Privacy',
+  };
+  const isNavActive = (id) => {
+    if (view === id) return true;
+    if (id === 'assistant' && view === 'insuracall') return true;
+    if (id === 'findcare' && view === 'schemes') return true;
+    if (id === 'myhealth' && ['passport', 'documents', 'family', 'careloop'].includes(view)) return true;
+    if (id === 'more' && ['caretwin', 'finance', 'decisions', 'claims', 'personal', 'asha', 'doctor', 'agents', 'benchmarks', 'support', 'settings'].includes(view)) return true;
+    return false;
+  };
   const pendingSyncCount = getSyncQueueCountSync(identity?.id);
   const firstName = (identity?.name || 'Friend').split(' ')[0];
   const hrNow = new Date().getHours();
@@ -2445,7 +2466,7 @@ export default function App() {
               {grp.items.map(([id, Icon, label]) => (
                 <button
                   key={id}
-                  className={'navbtn ' + (view === id ? 'active' : '')}
+                  className={'navbtn ' + (isNavActive(id) ? 'active' : '')}
                   title={label}
                   aria-label={label}
                   onClick={() => {
@@ -2454,9 +2475,9 @@ export default function App() {
                     setNotice('');
                   }}
                 >
-                  <span className="nav-dot" />
+                  <Icon size={17} />
                   <span>{label}</span>
-                  {view === id && <ChevronRight size={14} className="push" />}
+                  {isNavActive(id) && <ChevronRight size={14} className="push" />}
                 </button>
               ))}
             </React.Fragment>
@@ -2480,8 +2501,8 @@ export default function App() {
       <div className="mainarea">
         <header className="topbar">
           <div>
-            <span className="kicker">YOUR HEALTH COMPANION</span>
-            <h1>{view === 'overview' ? greetingText : menus.find((x) => x[0] === view)?.[2] || 'InsuraLife MEDISYNC'}</h1>
+            <span className="kicker">{view === 'overview' ? greetingText : 'INSURALIFE MEDISYNC'}</span>
+            <h1>{VIEW_TITLES[view] || 'InsuraLife MEDISYNC'}</h1>
           </div>
           <div className="topright">
             <select
@@ -2496,21 +2517,13 @@ export default function App() {
               <option value="ta">TA</option>
             </select>
             <span className={'conn-pill ' + (effectiveOnline ? '' : 'offline')}>
-              • {effectiveOnline ? 'Connected' : simulatedOffline ? 'Offline Test' : 'Offline'}
+              • {effectiveOnline ? 'Connected' : 'Offline'}
             </span>
             {pendingSyncCount > 0 && (
-              <button type="button" className="badge warn" style={{ border: 0, cursor: 'pointer' }} onClick={() => setView('careloop')}>
-                {pendingSyncCount} Pending Sync
+              <button type="button" className="badge warn" style={{ border: 0, cursor: 'pointer' }} onClick={() => { setMyHealthTab('careloop'); setView('myhealth'); }}>
+                {pendingSyncCount} Sync
               </button>
             )}
-            <button
-              type="button"
-              className="btn secondary"
-              style={{ padding: '7px 12px', borderRadius: 999 }}
-              onClick={() => setView('insuracall')}
-            >
-              <PhoneCall size={14} /> InsuraCall AI
-            </button>
             <button
               type="button"
               className="btn"
@@ -2609,430 +2622,259 @@ export default function App() {
           )}
 
           {view === 'overview' && (
-            <>
-              {!identity?.is_demo && prefs && !prefs.onboarding_completed && (
-                <form
-                  className="panel"
-                  style={{ borderLeft: '4px solid #478F8E' }}
-                  onSubmit={async (e) => {
-                    e.preventDefault();
-                    await run(async () => {
-                      await request(
-                        '/api/passport',
-                        {
-                          method: 'PUT',
-                          body: JSON.stringify({
-                            blood_group: onbForm.blood_group,
-                            allergies: onbForm.allergies ? onbForm.allergies.split(',').map((s) => s.trim()).filter(Boolean) : [],
-                            emergency_contacts: onbForm.emergency_contact_phone
-                              ? [{ name: onbForm.emergency_contact_name || 'Emergency Contact', phone: onbForm.emergency_contact_phone }]
-                              : [],
-                          }),
-                        },
-                        session
-                      );
-                      await request(
-                        '/api/auth/preferences',
-                        {
-                          method: 'PUT',
-                          body: JSON.stringify({
-                            preferred_language: appLang,
-                            accept_terms: true,
-                            accept_privacy: true,
-                            accept_medical_disclaimer: true,
-                            onboarding_completed: true,
-                          }),
-                        },
-                        session
-                      );
-                    });
-                    setNotice('Welcome! Your Rural Health Passport & MEDISYNC onboarding preferences are saved.');
-                  }}
-                >
-                  <div className="panelhead">
-                    <h3>Complete Your Patient Onboarding</h3>
-                    <span className="badge info">New Account Setup</span>
-                  </div>
-                  <p className="small muted" style={{ marginBottom: 10 }}>
-                    Your account starts completely clean with zero mock medical data. Add your emergency contact &amp; basic health preferences below (optional, editable anytime).
-                  </p>
-                  <div className="inline-form">
-                    <div>
-                      <label style={{ marginTop: 0 }}>Preferred Language</label>
-                      <select value={appLang} onChange={(e) => setAppLang(e.target.value)}>
-                        <option value="en">English</option>
-                        <option value="hi">Hindi</option>
-                        <option value="mr">Marathi</option>
-                        <option value="ta">Tamil</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label style={{ marginTop: 0 }}>Blood Group</label>
-                      <input value={onbForm.blood_group} onChange={(e) => setOnbForm({ ...onbForm, blood_group: e.target.value })} placeholder="e.g. B+" />
-                    </div>
-                    <div>
-                      <label style={{ marginTop: 0 }}>Allergies (comma separated)</label>
-                      <input value={onbForm.allergies} onChange={(e) => setOnbForm({ ...onbForm, allergies: e.target.value })} placeholder="None or e.g. Penicillin" />
-                    </div>
-                  </div>
-                  <div className="inline-form">
-                    <div>
-                      <label style={{ marginTop: 0 }}>Emergency Contact Name</label>
-                      <input value={onbForm.emergency_contact_name} onChange={(e) => setOnbForm({ ...onbForm, emergency_contact_name: e.target.value })} placeholder="Family member name" />
-                    </div>
-                    <div>
-                      <label style={{ marginTop: 0 }}>Emergency Contact Phone</label>
-                      <input value={onbForm.emergency_contact_phone} onChange={(e) => setOnbForm({ ...onbForm, emergency_contact_phone: e.target.value })} placeholder="+91..." />
-                    </div>
-                  </div>
-                  <div className="btn-row">
-                    <Button type="submit" disabled={busy}>Save Profile &amp; Acknowledge Medical Notice</Button>
-                    <Button
-                      secondary
-                      type="button"
-                      disabled={busy}
-                      onClick={() =>
-                        run(() =>
-                          request(
-                            '/api/auth/preferences',
-                            { method: 'PUT', body: JSON.stringify({ accept_terms: true, accept_privacy: true, accept_medical_disclaimer: true, onboarding_completed: true }) },
-                            session
-                          )
-                        )
-                      }
-                    >
-                      Skip for Now
-                    </Button>
-                  </div>
-                </form>
-              )}
-
-              <div className="voice-hero">
-                <div>
-                  <span className="kicker">VOICE-FIRST HEALTHCARE</span>
-                  <h2>How are you feeling today?</h2>
-                  <p>Speak in the language you are comfortable with — English, Hindi, Marathi, Tamil, or dial via InsuraCall AI.</p>
-                  <div className="voice-hero-actions">
-                    <button type="button" className="btn peach" onClick={() => setView('assistant')}>
-                      Start conversation
-                    </button>
-                    <button type="button" className="btn secondary" onClick={() => setView('insuracall')}>
-                      <PhoneCall size={14} /> InsuraCall AI
-                    </button>
-                  </div>
+            <div className="stack-lg">
+              <section className="hero-consumer" aria-label="AI Healthcare Companion">
+                <div className="hero-kicker">Your health companion</div>
+                <h2>How can we help you today?</h2>
+                <p>Speak naturally or ask health questions in English, Hindi, Marathi, or Tamil.</p>
+                <div className="hero-dual-grid">
+                  <button type="button" className="hero-action-tile call-tile" onClick={() => setView('insuracall')}>
+                    <PhoneCall size={24} />
+                    <span>Call AI</span>
+                  </button>
+                  <button type="button" className="hero-action-tile ask-tile" onClick={() => setView('assistant')}>
+                    <MessageCircle size={24} />
+                    <span>Ask AI</span>
+                  </button>
                 </div>
-                <button type="button" className="voice-mic-orb" style={{ border: 0 }} onClick={() => setView('assistant')} aria-label="Start Voice Conversation">
-                  <div className="voice-mic-orb-inner">
-                    <Mic size={34} />
+              </section>
+
+              <section className="essentials-grid" aria-label="Core Healthcare Actions">
+                <button type="button" className="essential-card" onClick={() => setView('findcare')}>
+                  <div className="essential-icon teal"><Hospital size={22} /></div>
+                  <div>
+                    <b>Find nearby care</b>
+                    <span>Hospitals and clinics</span>
                   </div>
                 </button>
-              </div>
-
-              <div>
-                <h3 style={{ marginBottom: 12 }}>Your healthcare essentials</h3>
-                <div className="essentials-grid">
-                  <button type="button" className="essential-card" onClick={() => setView('passport')}>
-                    <div className="essential-icon teal"><Plus size={22} /></div>
-                    <div>
-                      <b>Health Passport</b>
-                      <span>Your medical journey &amp; QR share</span>
-                    </div>
-                  </button>
-                  <button type="button" className="essential-card" onClick={() => setView('documents')}>
-                    <div className="essential-icon peach"><FileSearch2 size={22} /></div>
-                    <div>
-                      <b>Medical Reports</b>
-                      <span>Understand your results &amp; DTI</span>
-                    </div>
-                  </button>
-                  <button type="button" className="essential-card" onClick={() => setView('family')}>
-                    <div className="essential-icon teal"><HeartPulse size={22} /></div>
-                    <div>
-                      <b>Family Health</b>
-                      <span>Care &amp; expenses for loved ones</span>
-                    </div>
-                  </button>
-                  <button type="button" className="essential-card" onClick={() => setView('schemes')}>
-                    <div className="essential-icon peach"><Compass size={22} /></div>
-                    <div>
-                      <b>Find Healthcare &amp; Schemes</b>
-                      <span>PHC/CHC care, PM-JAY &amp; Jan Aushadhi</span>
-                    </div>
-                  </button>
-                </div>
-              </div>
-
-              <div className="overview-split">
-                <div className="panel" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between' }}>
+                <button type="button" className="essential-card" onClick={() => { setMyHealthTab('documents'); setView('myhealth'); }}>
+                  <div className="essential-icon peach"><FileSearch2 size={22} /></div>
                   <div>
-                    <div className="panelhead">
-                      <h3>CareTwin AI</h3>
-                      <button type="button" className="textbtn" onClick={() => setView('caretwin')}>Open simulator →</button>
-                    </div>
-                    <p className="small muted" style={{ marginBottom: 12 }}>Compare healthcare pathways across public, private &amp; scheme-assisted options</p>
-                    <div className="caretwin-bars">
-                      <div className="ct-bar-row">
-                        <div className="ct-bar-label"><span>Public healthcare (PHC/CHC)</span><span className="muted">Lowest OOP</span></div>
-                        <div className="ct-bar-track"><div className="ct-bar-fill" style={{ width: '38%', background: '#478F8E' }} /></div>
-                      </div>
-                      <div className="ct-bar-row">
-                        <div className="ct-bar-label"><span>Private healthcare</span><span className="muted">Highest OOP</span></div>
-                        <div className="ct-bar-track"><div className="ct-bar-fill" style={{ width: '84%', background: '#F6A17C' }} /></div>
-                      </div>
-                      <div className="ct-bar-row">
-                        <div className="ct-bar-label"><span>Scheme-assisted (PM-JAY)</span><span className="muted">Subsidized</span></div>
-                        <div className="ct-bar-track"><div className="ct-bar-fill" style={{ width: '28%', background: '#78ADAC' }} /></div>
-                      </div>
-                    </div>
+                    <b>Medical reports</b>
+                    <span>Upload and understand</span>
                   </div>
-                </div>
-
-                <div className="ai-hub-card">
-                  <div style={{ width: '100%', display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <h3 style={{ margin: 0 }}>AI Intelligence</h3>
-                    <span className="badge good">8 AGENTS</span>
-                  </div>
-                  <svg width="136" height="136" viewBox="0 0 140 140" aria-label="8 Specialist Agents Hub">
-                    <circle cx="70" cy="70" r="42" fill="none" stroke="#478F8E" strokeWidth="2.5" strokeDasharray="5 5" />
-                    <circle cx="70" cy="70" r="21" fill="#478F8E" />
-                    {[0, 45, 90, 135, 180, 225, 270, 315].map((deg, idx) => {
-                      const rad = (deg * Math.PI) / 180;
-                      const cx = 70 + 42 * Math.cos(rad);
-                      const cy = 70 + 42 * Math.sin(rad);
-                      return <circle key={idx} cx={cx} cy={cy} r="7.5" fill={idx % 2 === 0 ? '#246563' : '#F6A17C'} />;
-                    })}
-                  </svg>
+                </button>
+                <button type="button" className="essential-card" onClick={() => setView('caretwin')}>
+                  <div className="essential-icon teal"><Wallet size={22} /></div>
                   <div>
-                    <b style={{ display: 'block', fontSize: 14 }}>Agent execution</b>
-                    <button type="button" className="textbtn" onClick={() => setView('agents')}>View live evidence →</button>
+                    <b>Healthcare costs</b>
+                    <span>Compare affordable care</span>
                   </div>
-                </div>
-              </div>
-
-              <Suspense fallback={<div className="panel muted">Loading action plan…</div>}>
-                <ActionPlanView token={session} dash={dash} setView={setView} setNotice={setNotice} />
-              </Suspense>
-
-              <div className="stats">
-                <Mini
-                  icon={ShieldCheck}
-                  label="Current sum insured"
-                  value={dash?.policy ? compact(dash.policy.sum_insured) : 'No Policy'}
-                  sub={dash?.policy ? 'Existing policy preserved' : 'Apply after insurer confirmation'}
-                />
-                <Mini
-                  icon={HeartPulse}
-                  label="Screening-concern index"
-                  value={
-                    latest
-                      ? latest.score + '/100'
-                      : dash?.provisional_risk
-                      ? dash.provisional_risk.score + '/100*'
-                      : 'Not assessed'
-                  }
-                  sub={
-                    latest
-                      ? `${latest.band} concern (lower = better) · Verified`
-                      : dash?.provisional_risk
-                      ? `${dash.provisional_risk.band} concern (lower = better) · Provisional`
-                      : 'Awaiting baseline report'
-                  }
-                  color="purple"
-                />
-                <Mini
-                  icon={FileCheck2}
-                  label="Latest DTI & Source Status"
-                  value={latestDti !== null ? `${latestDti}/100` : `${dash?.documents?.length || 0} reports`}
-                  sub={latestDocSourceLabel}
-                />
-                <Mini
-                  icon={Activity}
-                  label="Coverage decision"
-                  value={decision?.status?.replaceAll('_', ' ') || 'Ready to explore'}
-                  sub="No automatic policy change"
-                  color="amber"
-                />
-              </div>
-
-              <div className="two-cols">
-                <div className="panel">
-                  <div className="panelhead">
-                    <h3>Longitudinal risk analysis</h3>
-                    <Badge kind={dash?.eligibility?.provisional_baseline_unlocked ? 'good' : 'neutral'}>
-                      {dash?.risk_history?.length
-                        ? 'Original baseline preserved'
-                        : dash?.provisional_history?.length
-                        ? 'Provisional baseline preserved'
-                        : 'Awaiting baseline'}
-                    </Badge>
+                </button>
+                <button type="button" className="essential-card" onClick={() => { setMyHealthTab('family'); setView('myhealth'); }}>
+                  <div className="essential-icon peach"><Users size={22} /></div>
+                  <div>
+                    <b>Family health</b>
+                    <span>Manage health records</span>
                   </div>
-                  <TrendChart history={dash?.risk_history?.length ? dash.risk_history : dash?.provisional_history || []} />
-                  <p className="small muted">
-                    {dash?.risk_history?.length
-                      ? 'Shows your immutable original verified baseline compared against subsequent verified health events. Lower score = fewer detected concern signals (not a clinical diagnosis or DTI score).'
-                      : dash?.provisional_history?.length
-                      ? 'Preliminary Screening-Concern Index (0–100; lower = fewer detected concern signals, NOT low accuracy). Compares your preserved original baseline against follow-up reports — not a medical diagnosis, DTI score, or official underwriting decision.'
-                      : 'Shows your immutable original baseline compared against subsequent health events (0–100 screening-concern scale; lower = less detected concern).'}
-                  </p>
-                </div>
-                <div className="panel">
-                  <div className="panelhead">
-                    <h3>Current policy</h3>
-                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                      <Badge kind={tag(dash?.coverage_status || (dash?.policy ? 'ACTIVE' : 'NO_POLICY'))}>
-                        {(dash?.coverage_status || (dash?.policy ? 'ACTIVE POLICY' : 'NO POLICY')).replaceAll('_', ' ')}
-                      </Badge>
-                      {dash?.policy?.is_sample_test_document && (
-                        <Badge kind="warn">SAMPLE TEST DOCUMENT</Badge>
-                      )}
-                    </div>
-                  </div>
-                  {dash?.policy ? (
-                    <>
-                      <div className="details">
-                        <div>
-                          <span>Plan</span>
-                          <strong>{dash.policy.product_name}</strong>
-                        </div>
-                        {dash.policy.policyholder_name && (
-                          <div>
-                            <span>Policyholder</span>
-                            <strong>{dash.policy.policyholder_name}</strong>
-                          </div>
-                        )}
-                        <div>
-                          <span>Coverage</span>
-                          <strong>{fmt(dash.policy.sum_insured)}</strong>
-                        </div>
-                        <div>
-                          <span>Policy Period</span>
-                          <strong>{dash.policy.starts_on} – {dash.policy.ends_on}</strong>
-                        </div>
-                        <div>
-                          <span>{dash.policy.is_customer_reported ? 'Declared Premium' : 'Annual Premium'}</span>
-                          <strong>
-                            {fmt(dash.policy.annual_premium)}
-                            {dash.policy.payment_frequency ? ` (${dash.policy.payment_frequency})` : ''}
-                          </strong>
-                        </div>
-                        <div>
-                          <span>Issuer Verification</span>
-                          <strong>
-                            {dash.policy.issuer_authenticated
-                              ? 'Insurer verified'
-                              : dash.policy.is_sample_test_document
-                              ? 'Test sample (not insurer-issued)'
-                              : 'Customer reported (unverified)'}
-                          </strong>
-                        </div>
+                </button>
+              </section>
+
+              <button type="button" className="sos-banner-btn" onClick={() => setView('emergency')}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+                  <ShieldAlert size={19} /> Emergency SOS
+                </span>
+                <span>112</span>
+              </button>
+
+              {!identity?.is_demo && prefs && !prefs.onboarding_completed && (
+                <details className="panel" style={{ borderLeft: '4px solid #478F8E' }}>
+                  <summary style={{ cursor: 'pointer', fontWeight: 700, display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span>Complete your Health Passport setup (optional)</span>
+                    <span className="badge info">2-min setup</span>
+                  </summary>
+                  <form
+                    style={{ marginTop: 14 }}
+                    onSubmit={async (e) => {
+                      e.preventDefault();
+                      await run(async () => {
+                        await request(
+                          '/api/passport',
+                          {
+                            method: 'PUT',
+                            body: JSON.stringify({
+                              blood_group: onbForm.blood_group,
+                              allergies: onbForm.allergies ? onbForm.allergies.split(',').map((s) => s.trim()).filter(Boolean) : [],
+                              emergency_contacts: onbForm.emergency_contact_phone
+                                ? [{ name: onbForm.emergency_contact_name || 'Emergency Contact', phone: onbForm.emergency_contact_phone }]
+                                : [],
+                            }),
+                          },
+                          session
+                        );
+                        await request(
+                          '/api/auth/preferences',
+                          {
+                            method: 'PUT',
+                            body: JSON.stringify({
+                              preferred_language: appLang,
+                              accept_terms: true,
+                              accept_privacy: true,
+                              accept_medical_disclaimer: true,
+                              onboarding_completed: true,
+                            }),
+                          },
+                          session
+                        );
+                      });
+                      setNotice('Your Health Passport & preferences are saved.');
+                    }}
+                  >
+                    <p className="small muted" style={{ marginBottom: 10 }}>
+                      Your account starts clean with no dummy data. Add your blood group, allergies, or emergency contact anytime.
+                    </p>
+                    <div className="inline-form">
+                      <div>
+                        <label style={{ marginTop: 0 }}>Preferred Language</label>
+                        <select value={appLang} onChange={(e) => setAppLang(e.target.value)}>
+                          <option value="en">English</option>
+                          <option value="hi">Hindi</option>
+                          <option value="mr">Marathi</option>
+                          <option value="ta">Tamil</option>
+                        </select>
                       </div>
-                      {dash.policy.is_customer_reported && (
-                        <p className="small muted" style={{ marginTop: 10 }}>
-                          {dash.policy.status_note}
-                        </p>
-                      )}
-                    </>
-                  ) : (
-                    <div className="empty" style={{ padding: '18px 10px' }}>
-                      <ShieldCheck size={28} />
-                      {dash?.coverage_context?.status_note && (
-                        <p className="small muted" style={{ marginTop: 8 }}>{dash.coverage_context.status_note}</p>
-                      )}
-                      <p>No active policy issued yet. Upload your baseline report and compare plans under Dynamic decisions or InsuraFinance.</p>
-                      <Button secondary onClick={() => setView('decisions')}>
-                        Explore Coverage Options
+                      <div>
+                        <label style={{ marginTop: 0 }}>Blood Group</label>
+                        <input value={onbForm.blood_group} onChange={(e) => setOnbForm({ ...onbForm, blood_group: e.target.value })} placeholder="e.g. B+" />
+                      </div>
+                      <div>
+                        <label style={{ marginTop: 0 }}>Allergies</label>
+                        <input value={onbForm.allergies} onChange={(e) => setOnbForm({ ...onbForm, allergies: e.target.value })} placeholder="None or e.g. Penicillin" />
+                      </div>
+                    </div>
+                    <div className="inline-form">
+                      <div>
+                        <label style={{ marginTop: 0 }}>Emergency Contact Name</label>
+                        <input value={onbForm.emergency_contact_name} onChange={(e) => setOnbForm({ ...onbForm, emergency_contact_name: e.target.value })} placeholder="Family member name" />
+                      </div>
+                      <div>
+                        <label style={{ marginTop: 0 }}>Emergency Contact Phone</label>
+                        <input value={onbForm.emergency_contact_phone} onChange={(e) => setOnbForm({ ...onbForm, emergency_contact_phone: e.target.value })} placeholder="+91..." />
+                      </div>
+                    </div>
+                    <div className="btn-row">
+                      <Button type="submit" disabled={busy}>Save Profile</Button>
+                      <Button
+                        secondary
+                        type="button"
+                        disabled={busy}
+                        onClick={() =>
+                          run(() =>
+                            request(
+                              '/api/auth/preferences',
+                              { method: 'PUT', body: JSON.stringify({ accept_terms: true, accept_privacy: true, accept_medical_disclaimer: true, onboarding_completed: true }) },
+                              session
+                            )
+                          )
+                        }
+                      >
+                        Skip for Now
                       </Button>
                     </div>
-                  )}
-                  <div className="hint">
-                    <HelpCircle size={17} />
-                    Catalog pricing is illustrative until an authorized insurer confirms a binding offer.
-                  </div>
-                </div>
-              </div>
-
-              {dash?.provisional_risk && !latest && (
-                <div className="panel" style={{ borderLeft: '4px solid #0e746e' }}>
-                  <div className="panelhead" style={{ gap: 10, flexWrap: 'wrap' }}>
-                    <h3 style={{ wordBreak: 'break-word', flex: '1 1 280px' }}>
-                      Provisional Health Baseline — {dash.provisional_risk.document_name}
-                    </h3>
-                    <Badge kind={dash?.eligibility?.provisional_baseline_unlocked ? 'good' : 'warn'}>
-                      {dash?.eligibility?.provisional_baseline_unlocked
-                        ? 'PROVISIONAL BASELINE UNLOCKED — OFFLINE CHECKS PASSED'
-                        : 'PROVISIONAL — NOT VERIFIED BASELINE'}
-                    </Badge>
-                  </div>
-                  <p className="small" style={{ marginBottom: 6 }}>
-                    <b>Provisional health index: {dash.provisional_risk.score}/100 ({dash.provisional_risk.band})</b> across{' '}
-                    {dash.provisional_risk.observations_reviewed} extracted lab observations. Issuer on document:{' '}
-                    <b>{dash.provisional_risk.issuer_detected}</b> (not independently verified).
-                  </p>
-                  {dash?.eligibility?.missing_optional_categories?.length > 0 && (
-                    <p className="small muted" style={{ marginBottom: 6 }}>
-                      Categories covered: <b>{dash.eligibility.categories_satisfied_count}/{dash.eligibility.categories_total}</b> · Missing optional:{' '}
-                      <b>{dash.eligibility.missing_optional_categories.map((c) => c.replaceAll('_', ' ')).join(', ')}</b> (does not block provisional analysis).
-                    </p>
-                  )}
-                  <div className="factorlist">
-                    {(dash.provisional_risk.factors || []).slice(0, 4).map((f, i) => (
-                      <div key={i}>
-                        <span className="small-dot" />
-                        {f}
-                      </div>
-                    ))}
-                  </div>
-                  <p className="small muted" style={{ marginTop: 6 }}>
-                    {dash?.eligibility?.baseline_status_message || dash.provisional_risk.disclaimer}
-                  </p>
-                </div>
+                  </form>
+                </details>
               )}
-
-              {/* Central Agentic AI Orchestration Live Status */}
-              {agentStatus?.agents?.length > 0 && (
-                <div className="panel">
-                  <div className="panelhead">
-                    <h3>InsuraLife Agentic AI Engine ({agentStatus.agents.length} Coordinated Agents)</h3>
-                    <Badge kind="good">DETERMINISTIC ORCHESTRATOR</Badge>
-                  </div>
-                  <div className="agent-grid">
-                    {agentStatus.agents.map((ag) => (
-                      <div key={ag.name} className="agent-chip">
-                        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 6 }}>
-                          <b>{ag.name}</b>
-                          <span className="small muted">{ag.executions || 0} run{(ag.executions || 0) === 1 ? '' : 's'}</span>
-                        </div>
-                        <span>{ag.detail}</span>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              )}
-
-              <div className="panel">
-                <div className="panelhead">
-                  <h3>How InsuraLife works</h3>
-                  <span className="muted small">Verified baseline → Longitudinal risk → Dynamic coverage</span>
-                </div>
-                <div className="steps">
-                  {[
-                    ['01', FileSearch2, 'Baseline medical reports', 'Upload lab PDFs/DOCX/scans from any lab; AI extracts values and evaluates DTI automatically.'],
-                    ['02', Activity, 'A new health event', 'Reassess current risk when a new verified report arrives without overwriting your original baseline.'],
-                    ['03', ShieldCheck, 'Agentic coverage guidance', 'Compare plans, check financial impact in InsuraFinance, and accept or decline authorized offers.'],
-                  ].map(([i, I, h, p]) => (
-                    <div className="step" key={i}>
-                      <div className="stepno">{i}</div>
-                      <I size={22} />
-                      <b>{h}</b>
-                      <p>{p}</p>
-                    </div>
-                  ))}
-                </div>
-              </div>
-            </>
+            </div>
           )}
 
           <Suspense fallback={<div className="panel muted">Loading healthcare module…</div>}>
+          {view === 'myhealth' && (
+            <div className="stack-lg">
+              <div className="segmented-bar">
+                <button type="button" className={myHealthTab === 'passport' ? 'active' : ''} onClick={() => setMyHealthTab('passport')}>
+                  Health Passport
+                </button>
+                <button type="button" className={myHealthTab === 'documents' ? 'active' : ''} onClick={() => setMyHealthTab('documents')}>
+                  Medical Reports
+                </button>
+                <button type="button" className={myHealthTab === 'family' ? 'active' : ''} onClick={() => setMyHealthTab('family')}>
+                  Family Health
+                </button>
+                <button type="button" className={myHealthTab === 'careloop' ? 'active' : ''} onClick={() => setMyHealthTab('careloop')}>
+                  Follow-ups &amp; Sync
+                </button>
+              </div>
+              {myHealthTab === 'passport' && <HealthPassport token={session} busy={busy} run={run} setNotice={setNotice} />}
+              {myHealthTab === 'documents' && <UploadSection token={session} dash={dash} busy={busy} run={run} setLast={setLastUpload} last={lastUpload} setView={setView} setNotice={setNotice} setError={setError} />}
+              {myHealthTab === 'family' && <FamilyAndExpenses token={session} busy={busy} run={run} setNotice={setNotice} />}
+              {myHealthTab === 'careloop' && <CareLoopAndDemoView token={session} userId={identity?.id} isOnline={effectiveOnline} simulatedOffline={simulatedOffline} setSimulatedOffline={setSimulatedOffline} setView={setView} setNotice={setNotice} />}
+            </div>
+          )}
+          {view === 'more' && (
+            <div className="stack-lg">
+              <div className="panel">
+                <h3>Healthcare Affordability &amp; Schemes</h3>
+                <div className="more-grid">
+                  <button type="button" className="more-tile" onClick={() => setView('caretwin')}>
+                    <div className="essential-icon teal"><Scale size={19} /></div>
+                    <div><b>Compare Care Costs (CareTwin)</b><span>Government, private &amp; scheme-assisted estimates</span></div>
+                  </button>
+                  <button type="button" className="more-tile" onClick={() => setView('finance')}>
+                    <div className="essential-icon peach"><BarChart3 size={19} /></div>
+                    <div><b>Cost Calculator (InsuraFinance)</b><span>Bills, budgets &amp; coverage analysis</span></div>
+                  </button>
+                  <button type="button" className="more-tile" onClick={() => setView('schemes')}>
+                    <div className="essential-icon teal"><Landmark size={19} /></div>
+                    <div><b>Government Health Schemes</b><span>PM-JAY, ABDM, Jan Aushadhi &amp; state schemes</span></div>
+                  </button>
+                  <button type="button" className="more-tile" onClick={() => setView('decisions')}>
+                    <div className="essential-icon peach"><Activity size={19} /></div>
+                    <div><b>Coverage &amp; Claims Assistance</b><span>Eligibility guidance &amp; claim pre-check</span></div>
+                  </button>
+                </div>
+              </div>
+
+              <div className="panel">
+                <h3>Care Portals &amp; Account</h3>
+                <div className="more-grid">
+                  <button type="button" className="more-tile" onClick={() => setView('asha')}>
+                    <div className="essential-icon teal"><Users size={19} /></div>
+                    <div><b>ASHA Worker Portal</b><span>Community visits &amp; household follow-ups</span></div>
+                  </button>
+                  <button type="button" className="more-tile" onClick={() => setView('doctor')}>
+                    <div className="essential-icon peach"><Stethoscope size={19} /></div>
+                    <div><b>Doctor Portal</b><span>Consultation queue &amp; shared records</span></div>
+                  </button>
+                  <button type="button" className="more-tile" onClick={() => setView('personal')}>
+                    <div className="essential-icon teal"><User size={19} /></div>
+                    <div><b>Profile &amp; Policy Details</b><span>Personal &amp; existing coverage records</span></div>
+                  </button>
+                  <button type="button" className="more-tile" onClick={() => setView('settings')}>
+                    <div className="essential-icon peach"><Settings size={19} /></div>
+                    <div><b>Settings, Privacy &amp; Data</b><span>Language, offline vault &amp; data export</span></div>
+                  </button>
+                  <button type="button" className="more-tile" onClick={() => setView('support')}>
+                    <div className="essential-icon teal"><HelpCircle size={19} /></div>
+                    <div><b>Help &amp; Support</b><span>Guidance, disclosures &amp; assistance</span></div>
+                  </button>
+                  <button type="button" className="more-tile" onClick={() => setView('claims')}>
+                    <div className="essential-icon peach"><ClipboardCheck size={19} /></div>
+                    <div><b>Claims Pre-Check</b><span>Check hospital bill documentation</span></div>
+                  </button>
+                </div>
+              </div>
+
+              <details className="panel" open={showAdvancedMore} onToggle={(e) => setShowAdvancedMore(e.currentTarget.open)}>
+                <summary style={{ cursor: 'pointer', fontWeight: 700 }}>
+                  Advanced &amp; Clinical Quality Tools
+                </summary>
+                <div className="more-grid" style={{ marginTop: 14 }}>
+                  <button type="button" className="more-tile" onClick={() => setView('agents')}>
+                    <div className="essential-icon teal"><Cpu size={19} /></div>
+                    <div><b>AI Execution &amp; Evidence Trace</b><span>Audit multi-agent calls &amp; citations</span></div>
+                  </button>
+                  <button type="button" className="more-tile" onClick={() => setView('benchmarks')}>
+                    <div className="essential-icon peach"><Award size={19} /></div>
+                    <div><b>Quality Benchmarks &amp; Feedback</b><span>Automated evaluation &amp; clinician review</span></div>
+                  </button>
+                  <button type="button" className="more-tile" onClick={() => setShowDiagnostics(true)}>
+                    <div className="essential-icon teal"><Server size={19} /></div>
+                    <div><b>System Diagnostics</b><span>Provider &amp; backend health status</span></div>
+                  </button>
+                </div>
+              </details>
+            </div>
+          )}
           {view === 'personal' && (
             <PersonalDetails token={session} dash={dash} busy={busy} run={run} setNotice={setNotice} setView={setView} />
           )}
@@ -3042,18 +2884,19 @@ export default function App() {
           {view === 'decisions' && <DynamicDecisions token={session} dash={dash} busy={busy} run={run} setNotice={setNotice} />}
           {view === 'finance' && <InsuraFinance token={session} dash={dash} onStateChanged={() => refresh()} />}
           {view === 'claims' && <Claims token={session} dash={dash} busy={busy} run={run} />}
-          {view === 'assistant' && <MedisyncVoiceAndSymptoms token={session} userId={identity?.id} busy={busy} run={run} setNotice={setNotice} setView={setView} onStateChanged={() => refresh()} />}
+          {view === 'assistant' && <MedisyncVoiceAndSymptoms token={session} userId={identity?.id} dash={dash} busy={busy} run={run} setNotice={setNotice} setView={setView} onStateChanged={() => refresh()} defaultLang={appLang} />}
           {view === 'agents' && <AgentExecutionDashboard token={session} setNotice={setNotice} />}
           {view === 'caretwin' && <CareTwinView token={session} dash={dash} />}
           {view === 'careloop' && <CareLoopAndDemoView token={session} userId={identity?.id} isOnline={effectiveOnline} simulatedOffline={simulatedOffline} setSimulatedOffline={setSimulatedOffline} setView={setView} setNotice={setNotice} />}
           {view === 'benchmarks' && <BenchmarksAndFeedbackView token={session} setNotice={setNotice} />}
           {view === 'passport' && <HealthPassport token={session} busy={busy} run={run} setNotice={setNotice} />}
           {view === 'family' && <FamilyAndExpenses token={session} busy={busy} run={run} setNotice={setNotice} />}
-          {view === 'schemes' && <SchemesAndCare token={session} busy={busy} run={run} setNotice={setNotice} />}
+          {view === 'findcare' && <SchemesAndCare token={session} busy={busy} run={run} setNotice={setNotice} initialTab="care" />}
+          {view === 'schemes' && <SchemesAndCare token={session} busy={busy} run={run} setNotice={setNotice} initialTab="schemes" />}
           {view === 'emergency' && <EmergencySOS token={session} setNotice={setNotice} />}
           {view === 'asha' && <AshaPortal token={session} busy={busy} run={run} setNotice={setNotice} />}
           {view === 'doctor' && <DoctorPortal token={session} busy={busy} run={run} setNotice={setNotice} />}
-          {view === 'insuracall' && <InsuraCallView token={session} setNotice={setNotice} setView={setView} />}
+          {view === 'insuracall' && <InsuraCallView token={session} setNotice={setNotice} setView={setView} defaultLang={appLang} />}
           {view === 'settings' && (
             <SettingsAndPrivacy
               token={session}
@@ -3074,77 +2917,28 @@ export default function App() {
           )}
           </Suspense>
 
-          {moreOpen && (
-            <div className="handoff-backdrop" onClick={() => setMoreOpen(false)}>
-              <div className="handoff-modal" onClick={(e) => e.stopPropagation()}>
-                <div className="panelhead">
-                  <h3>All MEDISYNC Modules</h3>
-                  <button type="button" className="textbtn" onClick={() => setMoreOpen(false)}>Close</button>
-                </div>
-                <div className="essentials-grid" style={{ gap: 10 }}>
-                  {menus.map(([id, Icon, label]) => (
-                    <button
-                      key={id}
-                      type="button"
-                      className="btn secondary"
-                      style={{ justifyContent: 'flex-start' }}
-                      onClick={() => {
-                        setView(id);
-                        setMoreOpen(false);
-                      }}
-                    >
-                      <Icon size={16} /> {label}
-                    </button>
-                  ))}
-                  <button
-                    type="button"
-                    className="sos-side-btn"
-                    onClick={() => {
-                      setView('emergency');
-                      setMoreOpen(false);
-                    }}
-                  >
-                    <ShieldAlert size={16} /> Emergency SOS
-                  </button>
-                  <button type="button" className="btn secondary" onClick={logout}>
-                    <LogOut size={16} /> Log out
-                  </button>
-                </div>
-              </div>
-            </div>
-          )}
-
           <footer className="foot" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 10 }}>
             <span>
-              InsuraLife MEDISYNC ({dash?.system_mode || 'PUBLIC_DEMO'}) • Rural Healthcare Ecosystem &amp; InsuraCall AI • Binding underwriting, quotes, policy issuance, and
-              clinical diagnosis require licensed provider confirmation.
+              InsuraLife MEDISYNC • Multilingual Rural Healthcare Ecosystem &amp; InsuraCall AI • Clinical diagnosis, prescriptions, and insurance binding require licensed confirmation.
             </span>
-            <button
-              type="button"
-              className="textbtn"
-              onClick={() => setShowDiagnostics((v) => !v)}
-              style={{ display: 'inline-flex', alignItems: 'center', gap: 5 }}
-            >
-              <Server size={14} /> {showDiagnostics ? 'Hide System Diagnostics' : 'Connector & Agent Diagnostics'}
-            </button>
           </footer>
         </main>
       </div>
 
       <nav className="mobile-bottom-nav" aria-label="Mobile Navigation">
-        <button type="button" className={view === 'overview' ? 'active' : ''} onClick={() => setView('overview')}>
+        <button type="button" className={isNavActive('overview') ? 'active' : ''} onClick={() => setView('overview')}>
           <Home size={18} /> <span>Home</span>
         </button>
-        <button type="button" className={view === 'assistant' ? 'active' : ''} onClick={() => setView('assistant')}>
-          <Mic size={18} /> <span>Assistant</span>
+        <button type="button" className={isNavActive('assistant') ? 'active' : ''} onClick={() => setView('assistant')}>
+          <Bot size={18} /> <span>AI Assistant</span>
         </button>
-        <button type="button" className={view === 'passport' ? 'active' : ''} onClick={() => setView('passport')}>
-          <ShieldCheck size={18} /> <span>Passport</span>
+        <button type="button" className={isNavActive('findcare') ? 'active' : ''} onClick={() => setView('findcare')}>
+          <Hospital size={18} /> <span>Find Care</span>
         </button>
-        <button type="button" className={view === 'caretwin' ? 'active' : ''} onClick={() => setView('caretwin')}>
-          <Scale size={18} /> <span>CareTwin</span>
+        <button type="button" className={isNavActive('myhealth') ? 'active' : ''} onClick={() => setView('myhealth')}>
+          <HeartPulse size={18} /> <span>My Health</span>
         </button>
-        <button type="button" onClick={() => setMoreOpen(true)}>
+        <button type="button" className={isNavActive('more') ? 'active' : ''} onClick={() => setView('more')}>
           <MoreHorizontal size={18} /> <span>More</span>
         </button>
       </nav>

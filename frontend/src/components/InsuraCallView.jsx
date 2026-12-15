@@ -1,26 +1,74 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  AlertTriangle,
-  CheckCircle2,
-  Copy,
-  Globe,
+  ChevronDown,
   LockKeyhole,
+  Mic,
+  MicOff,
   Phone,
   PhoneCall,
   PhoneOff,
-  Radio,
   Send,
   ShieldAlert,
+  Square,
   Trash2,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
-import { apiUrl, request, stamp, wsUrl } from '../api';
+import { request, stamp } from '../api';
 
-export default function InsuraCallView({ token, setNotice, setView }) {
+const PRIMARY_LANGS = [
+  { code: 'en', label: 'English', bcp47: 'en-IN' },
+  { code: 'hi', label: 'हिन्दी (Hindi)', bcp47: 'hi-IN' },
+  { code: 'mr', label: 'मराठी (Marathi)', bcp47: 'mr-IN' },
+  { code: 'ta', label: 'தமிழ் (Tamil)', bcp47: 'ta-IN' },
+];
+
+const EXTRA_LANGS = [
+  { code: 'te', label: 'తెలుగు (Telugu)', bcp47: 'te-IN' },
+  { code: 'kn', label: 'ಕನ್ನಡ (Kannada)', bcp47: 'kn-IN' },
+  { code: 'ml', label: 'മലയാളം (Malayalam)', bcp47: 'ml-IN' },
+  { code: 'gu', label: 'ગુજરાતી (Gujarati)', bcp47: 'gu-IN' },
+  { code: 'bn', label: 'বাংলা (Bengali)', bcp47: 'bn-IN' },
+  { code: 'pa', label: 'ਪੰਜਾਬੀ (Punjabi)', bcp47: 'pa-IN' },
+  { code: 'or', label: 'ଓଡ଼ିଆ (Odia)', bcp47: 'or-IN' },
+];
+
+const ALL_LANGS = [...PRIMARY_LANGS, ...EXTRA_LANGS];
+
+const GREETINGS = {
+  en: 'Hello. Tell me your health concern or question whenever you are ready.',
+  hi: 'नमस्ते। अपनी स्वास्थ्य समस्या या सवाल बोलिए, मैं सुन रहा हूँ।',
+  mr: 'नमस्कार. तुमची आरोग्य समस्या किंवा प्रश्न सांगा, मी ऐकत आहे.',
+  ta: 'வணக்கம். உங்கள் உடல்நலக் கேள்வியைச் சொல்லுங்கள், நான் கேட்கிறேன்.',
+  te: 'నమస్కారం. మీ ఆరోగ్య సమస్యను చెప్పండి, నేను వింటున్నాను.',
+  kn: 'ನಮಸ್ಕಾರ. ನಿಮ್ಮ ಆರೋಗ್ಯ ಪ್ರಶ್ನೆಯನ್ನು ಹೇಳಿ, ನಾನು ಕೇಳುತ್ತಿದ್ದೇನೆ.',
+  ml: 'നമസ്കാരം. നിങ്ങളുടെ ആരോഗ്യ ചോദ്യം പറയൂ, ഞാൻ കേൾക്കുന്നു.',
+  gu: 'નમસ્તે. તમારો સ્વાસ્થ્ય પ્રશ્ન કહો, હું સાંભળી રહ્યો છું.',
+  bn: 'নমস্কার। আপনার স্বাস্থ্য প্রশ্ন বলুন, আমি শুনছি।',
+  pa: 'ਸਤ ਸ੍ਰੀ ਅਕਾਲ। ਆਪਣਾ ਸਿਹਤ ਸਵਾਲ ਦੱਸੋ, ਮੈਂ ਸੁਣ ਰਿਹਾ ਹਾਂ।',
+  or: 'ନମସ୍କାର। ଆପଣଙ୍କ ସ୍ୱାସ୍ଥ୍ୟ ପ୍ରશ્ନ କୁହନ୍ତୁ, ମୁଁ ଶୁଣୁଛି।',
+};
+
+export default function InsuraCallView({ token, setNotice, setView, defaultLang = 'en' }) {
   const [status, setStatus] = useState(null);
   const [pinStatus, setPinStatus] = useState(null);
   const [sessions, setSessions] = useState([]);
 
-  // PIN form
+  // Language & active online voice conversation state
+  const [lang, setLang] = useState(ALL_LANGS.some((l) => l.code === defaultLang) ? defaultLang : 'en');
+  const [showMoreLangs, setShowMoreLangs] = useState(false);
+  const [callActive, setCallActive] = useState(false);
+  const [callPhase, setCallPhase] = useState('idle'); // idle | listening | thinking | speaking
+  const [handsFree, setHandsFree] = useState(true);
+  const [muted, setMuted] = useState(false);
+  const [liveTranscript, setLiveTranscript] = useState('');
+  const [typedTurn, setTypedTurn] = useState('');
+  const [voiceNote, setVoiceNote] = useState('');
+  const [convId, setConvId] = useState(null);
+  const [dialogue, setDialogue] = useState([]);
+
+  // Optional record-linking (Phone + OTP + PIN) collapsed by default
+  const [showLinking, setShowLinking] = useState(false);
   const [phone, setPhone] = useState('');
   const [pin, setPin] = useState('');
   const [otpCode, setOtpCode] = useState('');
@@ -28,18 +76,20 @@ export default function InsuraCallView({ token, setNotice, setView }) {
   const [consentPhi, setConsentPhi] = useState(true);
   const [consentTranscript, setConsentTranscript] = useState(false);
   const [consentRec, setConsentRec] = useState(false);
-
-  // Local WebSocket pipeline tester (explicitly labeled non-PSTN)
-  const [testLang, setTestLang] = useState('hi');
-  const [voiceGender, setVoiceGender] = useState('female');
-  const [authMode, setAuthMode] = useState('guest'); // guest | pin
-  const [verifyPin, setVerifyPin] = useState('');
-  const [activeWsSession, setActiveWsSession] = useState(null);
-  const [wsConnected, setWsConnected] = useState(false);
-  const [turnInput, setTurnInput] = useState('');
-  const [turnsLog, setTurnsLog] = useState([]);
   const [busy, setBusy] = useState(false);
-  const wsRef = useRef(null);
+
+  const recRef = useRef(null);
+  const canvasRef = useRef(null);
+  const audioCtxRef = useRef(null);
+  const streamRef = useRef(null);
+  const rafRef = useRef(null);
+  const callActiveRef = useRef(false);
+  const handsFreeRef = useRef(true);
+  const mutedRef = useRef(false);
+
+  useEffect(() => { callActiveRef.current = callActive; }, [callActive]);
+  useEffect(() => { handsFreeRef.current = handsFree; }, [handsFree]);
+  useEffect(() => { mutedRef.current = muted; }, [muted]);
 
   const loadAll = async () => {
     try {
@@ -54,12 +104,221 @@ export default function InsuraCallView({ token, setNotice, setView }) {
     } catch {}
   };
 
+  const stopWaveform = () => {
+    if (rafRef.current) cancelAnimationFrame(rafRef.current);
+    rafRef.current = null;
+    try { streamRef.current?.getTracks().forEach((t) => t.stop()); } catch {}
+    streamRef.current = null;
+    try { audioCtxRef.current?.close(); } catch {}
+    audioCtxRef.current = null;
+  };
+
   useEffect(() => {
     loadAll();
     return () => {
-      try { wsRef.current?.close(); } catch {}
+      callActiveRef.current = false;
+      try { recRef.current?.stop(); } catch {}
+      try { window.speechSynthesis?.cancel(); } catch {}
+      stopWaveform();
     };
   }, [token]);
+
+  const currentLangMeta = ALL_LANGS.find((l) => l.code === lang) || PRIMARY_LANGS[0];
+  const speechRecAvailable = typeof window !== 'undefined' && Boolean(window.SpeechRecognition || window.webkitSpeechRecognition);
+  const isLivePstn = Boolean(status?.telephony_configured && status?.configured_phone_number);
+
+  const startWaveform = async () => {
+    if (!navigator.mediaDevices?.getUserMedia || !canvasRef.current) return;
+    if (streamRef.current) return;
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      streamRef.current = stream;
+      const AudioCtx = window.AudioContext || window.webkitAudioContext;
+      const ctx = new AudioCtx();
+      audioCtxRef.current = ctx;
+      const src = ctx.createMediaStreamSource(stream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 64;
+      src.connect(analyser);
+      const dataArr = new Uint8Array(analyser.frequencyBinCount);
+      const canvas = canvasRef.current;
+      const c2d = canvas.getContext('2d');
+      const draw = () => {
+        if (!streamRef.current || !c2d) return;
+        analyser.getByteFrequencyData(dataArr);
+        c2d.clearRect(0, 0, canvas.width, canvas.height);
+        const barW = Math.max(4, Math.floor(canvas.width / dataArr.length));
+        for (let i = 0; i < dataArr.length; i++) {
+          const val = dataArr[i] / 255.0;
+          const h = Math.max(4, val * canvas.height);
+          c2d.fillStyle = '#478F8E';
+          c2d.fillRect(i * barW, (canvas.height - h) / 2, barW - 2, h);
+        }
+        rafRef.current = requestAnimationFrame(draw);
+      };
+      draw();
+    } catch {
+      // Microphone visualization unavailable; voice fallback works via text
+    }
+  };
+
+  const stopSpeaking = () => {
+    try { window.speechSynthesis?.cancel(); } catch {}
+    if (callPhase === 'speaking') setCallPhase('idle');
+  };
+
+  const listenOnce = (targetLang = lang) => {
+    if (!callActiveRef.current) return;
+    const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setCallPhase('idle');
+      setVoiceNote('Live speech recognition is unavailable in this browser. You can type below anytime.');
+      return;
+    }
+    try { recRef.current?.stop(); } catch {}
+    const meta = ALL_LANGS.find((l) => l.code === targetLang) || currentLangMeta;
+    const rec = new SpeechRec();
+    rec.lang = meta.bcp47;
+    rec.continuous = false;
+    rec.interimResults = true;
+    rec.onstart = () => {
+      setCallPhase('listening');
+      setVoiceNote('');
+      startWaveform();
+    };
+    rec.onresult = (e) => {
+      let full = '';
+      let isFinal = false;
+      for (let i = 0; i < e.results.length; i++) {
+        full += e.results[i][0].transcript + ' ';
+        if (e.results[i].isFinal) isFinal = true;
+      }
+      const clean = full.trim();
+      setLiveTranscript(clean);
+      if (isFinal && clean) {
+        try { rec.stop(); } catch {}
+        handleUserUtterance(clean, targetLang);
+      }
+    };
+    rec.onerror = (e) => {
+      stopWaveform();
+      if (e.error === 'not-allowed' || e.error === 'service-not-allowed') {
+        setVoiceNote('Microphone access was blocked. Allow mic permission or type your question below.');
+        setCallPhase('idle');
+      } else if (e.error === 'no-speech' && callActiveRef.current && handsFreeRef.current) {
+        setCallPhase('idle');
+        setVoiceNote('No speech detected. Tap "Speak" or type below.');
+      } else {
+        setCallPhase('idle');
+      }
+    };
+    rec.onend = () => {
+      stopWaveform();
+      setCallPhase((prev) => (prev === 'listening' ? 'idle' : prev));
+    };
+    recRef.current = rec;
+    try {
+      rec.start();
+    } catch {
+      setCallPhase('idle');
+    }
+  };
+
+  const speakReply = (text, replyLang, resumeListening = true) => {
+    if (mutedRef.current || !text || !window.speechSynthesis) {
+      if (resumeListening && callActiveRef.current && handsFreeRef.current && speechRecAvailable) {
+        listenOnce(replyLang || lang);
+      } else {
+        setCallPhase('idle');
+      }
+      return;
+    }
+    try {
+      window.speechSynthesis.cancel();
+      const meta = ALL_LANGS.find((l) => l.code === (replyLang || lang)) || currentLangMeta;
+      const u = new SpeechSynthesisUtterance(text);
+      u.lang = meta.bcp47;
+      const voices = window.speechSynthesis.getVoices?.() || [];
+      const exact =
+        voices.find((v) => v.lang?.toLowerCase().startsWith(meta.bcp47.toLowerCase())) ||
+        voices.find((v) => v.lang?.toLowerCase().startsWith(meta.code));
+      if (exact) u.voice = exact;
+      u.onstart = () => setCallPhase('speaking');
+      u.onend = () => {
+        if (resumeListening && callActiveRef.current && handsFreeRef.current && speechRecAvailable) {
+          listenOnce(replyLang || lang);
+        } else {
+          setCallPhase('idle');
+        }
+      };
+      u.onerror = () => setCallPhase('idle');
+      setCallPhase('speaking');
+      window.speechSynthesis.speak(u);
+    } catch {
+      setCallPhase('idle');
+    }
+  };
+
+  const handleUserUtterance = async (text, selectedLang = lang) => {
+    const clean = (text || '').trim();
+    if (!clean) return;
+    stopSpeaking();
+    setLiveTranscript('');
+    setTypedTurn('');
+    setDialogue((prev) => [...prev, { speaker: 'user', text: clean, lang: selectedLang }]);
+    setCallPhase('thinking');
+    try {
+      const out = await request(
+        '/api/chat',
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            question: clean,
+            language: selectedLang,
+            conversation_id: convId,
+            voice_mode: true,
+          }),
+        },
+        token
+      );
+      if (out.conversation_id) setConvId(out.conversation_id);
+      setDialogue((prev) => [
+        ...prev,
+        {
+          speaker: 'assistant',
+          text: out.answer,
+          lang: out.language || selectedLang,
+          emergency: Boolean(out.emergency_alert),
+          nav: out.navigation_action || null,
+        },
+      ]);
+      speakReply(out.answer, out.language || selectedLang, true);
+    } catch (e) {
+      setVoiceNote(e.message || 'Voice connection lost. Check internet or try again.');
+      setCallPhase('idle');
+    }
+  };
+
+  const startVoiceCall = () => {
+    const greeting = GREETINGS[lang] || GREETINGS.en;
+    setCallActive(true);
+    callActiveRef.current = true;
+    setVoiceNote('');
+    setDialogue([{ speaker: 'assistant', text: greeting, lang }]);
+    if (!speechRecAvailable) {
+      setVoiceNote('Browser voice input is limited here — spoken audio & text replies are ready below.');
+    }
+    speakReply(greeting, lang, speechRecAvailable);
+  };
+
+  const endVoiceCall = () => {
+    callActiveRef.current = false;
+    setCallActive(false);
+    setCallPhase('idle');
+    try { recRef.current?.stop(); } catch {}
+    try { window.speechSynthesis?.cancel(); } catch {}
+    stopWaveform();
+  };
 
   const sendPhoneOtp = async () => {
     if (!phone.trim()) return;
@@ -68,11 +327,11 @@ export default function InsuraCallView({ token, setNotice, setView }) {
       const res = await request('/api/insuracall/pin/send-otp', { method: 'POST', body: JSON.stringify({ phone }) }, token);
       setOtpNotice(
         res.otp_sent
-          ? `OTP sent via SMS to ${res.masked_phone}.`
-          : `SMS gateway unconfigured (${res.delivery_status})${res.dev_test_otp ? ` — Test OTP: ${res.dev_test_otp}` : ''}`
+          ? `Verification code sent to ${res.masked_phone}.`
+          : `SMS delivery requires provider setup (${res.delivery_status})${res.dev_test_otp ? ` — Test code: ${res.dev_test_otp}` : ''}`
       );
     } catch (err) {
-      setOtpNotice(err.message || 'Could not send phone OTP.');
+      setOtpNotice(err.message || 'Could not send verification code.');
     } finally {
       setBusy(false);
     }
@@ -103,319 +362,279 @@ export default function InsuraCallView({ token, setNotice, setView }) {
       setOtpNotice('');
       await loadAll();
     } catch (err) {
-      setNotice(err.message || 'Could not save telephone PIN.');
+      setNotice(err.message || 'Could not save telephone link.');
     } finally {
       setBusy(false);
     }
-  };
-
-  const copyPhone = () => {
-    if (!status?.configured_phone_number) return;
-    navigator.clipboard?.writeText(status.configured_phone_number);
-    setNotice(`Copied ${status.configured_phone_number}`);
-  };
-
-  const startLocalPipelineTest = async () => {
-    setBusy(true);
-    try {
-      const payload = {
-        language: testLang,
-        voice_gender: voiceGender,
-        consent_transcript: consentTranscript,
-        ...(authMode === 'pin' ? { phone, pin: verifyPin } : {}),
-      };
-      const out = await request('/api/insuracall/local-session', { method: 'POST', body: JSON.stringify(payload) }, token);
-      setActiveWsSession(out);
-      setTurnsLog([]);
-
-      const wsPath = out.ws_path || `/api/insuracall/ws/${out.session_id}?ws_token=${encodeURIComponent(out.ws_token || '')}`;
-      const ws = new WebSocket(wsUrl(wsPath));
-      ws.onopen = () => setWsConnected(true);
-      ws.onclose = () => setWsConnected(false);
-      ws.onmessage = (ev) => {
-        try {
-          const msg = JSON.parse(ev.data);
-          if (msg.event === 'connected' && msg.greeting_text) {
-            setTurnsLog((prev) => [...prev, { speaker: 'assistant', reply_text: msg.greeting_text, language: testLang, intent: 'SPOKEN_GREETING' }]);
-          } else if (msg.event === 'assistant_response') {
-            setTurnsLog((prev) => [...prev, { speaker: 'assistant', ...msg }]);
-          }
-        } catch {}
-      };
-      wsRef.current = ws;
-      setNotice(out.notice);
-    } catch (err) {
-      setNotice(err.message || 'Could not start local InsuraCall pipeline test.');
-    } finally {
-      setBusy(false);
-    }
-  };
-
-  const sendTurn = async (textOverride = null) => {
-    const text = (textOverride || turnInput).trim();
-    if (!text || !activeWsSession) return;
-    setTurnsLog((prev) => [...prev, { speaker: 'caller', text, language: testLang }]);
-    setTurnInput('');
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ event: 'transcript', text, language: testLang }));
-    } else {
-      const res = await request(
-        `/api/insuracall/sessions/${activeWsSession.session_id}/turn`,
-        { method: 'POST', body: JSON.stringify({ text, language: testLang }) },
-        token
-      );
-      setTurnsLog((prev) => [...prev, { speaker: 'assistant', ...res }]);
-    }
-  };
-
-  const endTestSession = async () => {
-    if (!activeWsSession) return;
-    try {
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({ event: 'stop' }));
-        wsRef.current.close();
-      }
-      await request(`/api/insuracall/sessions/${activeWsSession.session_id}/end`, { method: 'POST' }, token);
-    } catch {}
-    setActiveWsSession(null);
-    setWsConnected(false);
-    await loadAll();
   };
 
   const deleteSession = async (id) => {
     await request(`/api/insuracall/sessions/${id}`, { method: 'DELETE' }, token);
     await loadAll();
-    setNotice('Call session deleted.');
+    setNotice('Call entry deleted.');
   };
-
-  const isLivePstn = Boolean(status?.telephony_configured && status?.configured_phone_number);
 
   return (
     <div className="stack-lg">
-      <div className="voice-hero">
-        <div>
-          <span className="kicker">INSURACALL AI · HEALTHCARE IS ONE CALL AWAY</span>
-          <h2>Multilingual AI Healthcare Over Any Basic Phone</h2>
-          <p>
-            No smartphone or mobile internet required for callers. Dial from any feature phone or mobile to connect with our 8 MEDISYNC healthcare agents, deterministic 112/108 safety layer, and VoiceBack verification.
-          </p>
-          <div className="voice-hero-actions">
-            {isLivePstn ? (
-              <>
-                <a href={`tel:${status.configured_phone_number}`} className="btn peach" style={{ textDecoration: 'none' }}>
-                  <PhoneCall size={15} /> Call {status.configured_phone_number}
-                </a>
-                <button type="button" className="btn secondary" onClick={copyPhone}>
-                  <Copy size={14} /> Copy Number
+      <div className="insuracall-card">
+        <h2 style={{ fontSize: 28, color: '#246563', marginBottom: 6 }}>InsuraCall AI</h2>
+        <p className="muted" style={{ fontSize: 15, marginBottom: 4 }}>Healthcare is one call away.</p>
+
+        <div className={'insuracall-orb ' + (callActive ? 'live' : '')}>
+          <PhoneCall size={34} />
+        </div>
+
+        {!callActive ? (
+          <>
+            <p style={{ fontSize: 17, fontWeight: 700, marginBottom: 14 }}>Choose your language and start talking.</p>
+
+            <div className="lang-pill-group" role="radiogroup" aria-label="Choose speaking language">
+              {PRIMARY_LANGS.map((l) => (
+                <button
+                  key={l.code}
+                  type="button"
+                  className={'lang-pill-btn ' + (lang === l.code ? 'active' : '')}
+                  onClick={() => setLang(l.code)}
+                >
+                  {l.label.split(' ')[0]}
                 </button>
-              </>
-            ) : (
-              <span className="badge warn" style={{ fontSize: 11, padding: '8px 14px' }}>
-                PSTN TELEPHONY UNCONFIGURED — NO FAKE PHONE NUMBER DISPLAYED
-              </span>
-            )}
-            <a href="tel:112" className="btn" style={{ background: '#B91C1C', borderColor: '#B91C1C', textDecoration: 'none' }}>
-              <ShieldAlert size={15} /> Emergency 112
-            </a>
-          </div>
-        </div>
-        <div className="voice-mic-orb">
-          <div className="voice-mic-orb-inner">
-            <PhoneCall size={32} />
-          </div>
-        </div>
-      </div>
-
-      <div className="two-cols">
-        <div className="panel">
-          <div className="panelhead">
-            <h3>Provider &amp; Language Capability Registry</h3>
-            <span className={'badge ' + (isLivePstn ? 'good' : 'warn')}>
-              {status?.service_status || 'CHECKING'}
-            </span>
-          </div>
-          <div className="details">
-            <div><span>Telephony Provider</span><strong>{status?.telephony_provider || 'Not configured'}</strong></div>
-            <div><span>Streaming Speech Engine</span><strong>{status?.speech_provider || 'Not configured'}</strong></div>
-            <div><span>Configured Hotline</span><strong>{isLivePstn ? status.configured_phone_number : 'Not provisioned (requires Exotel/provider credentials)'}</strong></div>
-            <div><span>Emergency Number (India)</span><strong>112 (Emergency) / 108 (Ambulance)</strong></div>
-          </div>
-          <p className="small muted" style={{ marginTop: 10 }}>{status?.honest_disclosure}</p>
-          <div style={{ marginTop: 12 }}>
-            <b className="small">Verified Language Capabilities ({(status?.languages || []).length} Indian Languages):</b>
-            <div className="chip-grid" style={{ marginTop: 8 }}>
-              {(status?.languages || []).map((l) => (
-                <span key={l.code} className="badge neutral" style={{ textTransform: 'none', fontSize: 11 }}>
-                  <Globe size={11} style={{ marginRight: 4 }} /> {l.name} ({l.native})
-                </span>
               ))}
-            </div>
-          </div>
-        </div>
-
-        <form className="panel" onSubmit={savePin}>
-          <div className="panelhead">
-            <h3><LockKeyhole size={17} style={{ verticalAlign: 'middle' }} /> Caller PIN &amp; Privacy Settings</h3>
-            <span className={'badge ' + (pinStatus?.linked ? 'good' : 'neutral')}>
-              {pinStatus?.linked ? `Linked: ${pinStatus.masked_phone}` : 'Guest Mode Only'}
-            </span>
-          </div>
-          <p className="small muted">
-            Caller ID alone is NEVER trusted. Enroll a 4–6 digit PIN to unlock personal Health Passport &amp; medical report summaries over telephone.
-          </p>
-          <div className="inline-form">
-            <div>
-              <label style={{ marginTop: 0 }}>Mobile Number</label>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98XXXXXXXX" required />
-                <button type="button" className="btn secondary" onClick={sendPhoneOtp} disabled={busy || !phone.trim()}>Send OTP</button>
-              </div>
-            </div>
-            <div>
-              <label style={{ marginTop: 0 }}>OTP Code (Phone Ownership)</label>
-              <input value={otpCode} onChange={(e) => setOtpCode(e.target.value)} placeholder="6-digit OTP (required in prod)" maxLength={8} />
-            </div>
-            <div>
-              <label style={{ marginTop: 0 }}>4–6 Digit Telephone PIN</label>
-              <input type="password" pattern="\d{4,6}" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value)} placeholder="e.g. 4829" required />
-            </div>
-          </div>
-          {otpNotice && <p className="small muted" style={{ marginBottom: 8 }}>{otpNotice}</p>}
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-            <input type="checkbox" checked={consentPhi} onChange={(e) => setConsentPhi(e.target.checked)} style={{ width: 'auto' }} />
-            <span>Consent to sharing authorized medical summaries after PIN check</span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-            <input type="checkbox" checked={consentTranscript} onChange={(e) => setConsentTranscript(e.target.checked)} style={{ width: 'auto' }} />
-            <span>Explicitly consent to retain text call transcript summaries in account history (otherwise redacted)</span>
-          </label>
-          <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
-            <input type="checkbox" checked={consentRec} onChange={(e) => setConsentRec(e.target.checked)} style={{ width: 'auto' }} />
-            <span>Permit raw audio recording retention (OFF by default; raw audio is never persisted without opt-in)</span>
-          </label>
-          <button type="submit" className="btn full" style={{ marginTop: 12 }} disabled={busy}>Save Telephone PIN</button>
-        </form>
-      </div>
-
-      <div className="panel highlight-panel">
-        <div className="panelhead">
-          <div>
-            <span className="kicker">LOCAL AUDIO WEBSOCKET &amp; AGENT PIPELINE VERIFIER</span>
-            <h3 style={{ marginTop: 4 }}>Test Bidirectional WebSocket Call Pipeline (Local Integration Test — Not PSTN)</h3>
-          </div>
-          <span className={'badge ' + (wsConnected ? 'good' : 'neutral')}>
-            {wsConnected ? <><Radio size={11} style={{ marginRight: 4 }} /> WS STREAM ACTIVE</> : 'WS IDLE'}
-          </span>
-        </div>
-
-        {!activeWsSession ? (
-          <div className="inline-form" style={{ marginBottom: 0 }}>
-            <div>
-              <label style={{ marginTop: 0 }}>Initial Language</label>
-              <select value={testLang} onChange={(e) => setTestLang(e.target.value)}>
-                <option value="hi">Hindi (हिन्दी)</option>
-                <option value="mr">Marathi (मराठी)</option>
-                <option value="en">English</option>
-                <option value="ta">Tamil (தமிழ்)</option>
-                <option value="te">Telugu (తెలుగు)</option>
-                <option value="kn">Kannada (ಕನ್ನಡ)</option>
-                <option value="ml">Malayalam (മലയാളം)</option>
-                <option value="gu">Gujarati (ગુજરાતી)</option>
-                <option value="bn">Bengali (বাংলা)</option>
-                <option value="pa">Punjabi (ਪੰਜਾਬੀ)</option>
-                <option value="or">Odia (ଓଡ଼ିଆ)</option>
-              </select>
-            </div>
-            <div>
-              <label style={{ marginTop: 0 }}>Voice Preference</label>
-              <select value={voiceGender} onChange={(e) => setVoiceGender(e.target.value)}>
-                <option value="female">Natural Female</option>
-                <option value="male">Natural Male</option>
-              </select>
-            </div>
-            <div>
-              <label style={{ marginTop: 0 }}>Caller Auth Mode</label>
-              <select value={authMode} onChange={(e) => setAuthMode(e.target.value)}>
-                <option value="guest">Guest Caller (No PHI)</option>
-                <option value="pin">Registered Caller (Phone + PIN)</option>
-              </select>
-            </div>
-            {authMode === 'pin' && (
-              <div>
-                <label style={{ marginTop: 0 }}>Enter PIN</label>
-                <input type="password" value={verifyPin} onChange={(e) => setVerifyPin(e.target.value)} placeholder="4–6 digit PIN" />
-              </div>
-            )}
-            <button type="button" className="btn" onClick={startLocalPipelineTest} disabled={busy}>
-              <Phone size={15} /> Start Local WS Pipeline Test
-            </button>
-          </div>
-        ) : (
-          <div className="stack-lg" style={{ gap: 12 }}>
-            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-              <span className="small">
-                Session <code>{activeWsSession.session_id.slice(0, 8)}</code> · Mode: <b>{activeWsSession.authenticated_caller ? 'PIN Verified' : 'Guest (No PHI)'}</b>
-              </span>
-              <button type="button" className="btn" style={{ background: '#B91C1C', borderColor: '#B91C1C' }} onClick={endTestSession}>
-                <PhoneOff size={14} /> End Test Session
+              <button
+                type="button"
+                className={'lang-pill-btn ' + (EXTRA_LANGS.some((x) => x.code === lang) ? 'active' : '')}
+                onClick={() => setShowMoreLangs((s) => !s)}
+              >
+                + More
               </button>
             </div>
 
-            <div className="chip-grid">
-              {[
-                'मुझे दो दिन से तेज बुखार और खांसी है',
-                'छातीत खूप दुखत आहे आणि श्वास घेण्यास त्रास होतोय',
-                'मुझे आयुष्मान भारत PM-JAY योजना बताओ',
-                'मेरा रिपोर्ट बताओ',
-              ].map((q) => (
-                <button key={q} type="button" className="chip-btn" onClick={() => sendTurn(q)}>{q}</button>
+            {showMoreLangs && (
+              <div style={{ marginBottom: 14 }}>
+                <select value={lang} onChange={(e) => setLang(e.target.value)} aria-label="Additional Indian languages">
+                  {ALL_LANGS.map((l) => (
+                    <option key={l.code} value={l.code}>{l.label}</option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              {isLivePstn && (
+                <a
+                  href={`tel:${status.configured_phone_number}`}
+                  className="insuracall-primary-btn"
+                  style={{ background: '#F6A17C', color: '#1E282C', textDecoration: 'none' }}
+                >
+                  <Phone size={18} /> Call Helpline ({status.configured_phone_number})
+                </a>
+              )}
+
+              <button type="button" className="insuracall-primary-btn" onClick={startVoiceCall}>
+                <Mic size={18} /> Start voice conversation
+              </button>
+            </div>
+
+            <p className="small muted" style={{ marginTop: 12, marginBottom: 0 }}>
+              {isLivePstn
+                ? 'Tap Call Helpline for an ordinary phone call, or use the online voice assistant anytime.'
+                : 'Online voice assistant (requires internet). Direct phone dialing awaits carrier activation.'}
+            </p>
+          </>
+        ) : (
+          <div className="stack-lg" style={{ gap: 14, textAlign: 'left', marginTop: 8 }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+              <span className={'badge ' + (callPhase === 'listening' ? 'good' : callPhase === 'thinking' ? 'warn' : 'info')}>
+                {callPhase === 'listening'
+                  ? `Listening (${currentLangMeta.label})…`
+                  : callPhase === 'thinking'
+                  ? 'Thinking…'
+                  : callPhase === 'speaking'
+                  ? 'Speaking…'
+                  : 'Ready — tap Speak or type below'}
+              </span>
+              <div style={{ display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' }}>
+                <button type="button" className="btn secondary" style={{ padding: '7px 11px' }} onClick={() => setMuted((m) => !m)}>
+                  {muted ? <VolumeX size={14} /> : <Volume2 size={14} />} {muted ? 'Unmute' : 'Mute'}
+                </button>
+                {callPhase === 'speaking' && (
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    style={{ padding: '7px 11px' }}
+                    onClick={() => {
+                      stopSpeaking();
+                      if (speechRecAvailable) listenOnce(lang);
+                    }}
+                  >
+                    <Square size={14} /> Interrupt
+                  </button>
+                )}
+                {callPhase !== 'listening' && speechRecAvailable && (
+                  <button
+                    type="button"
+                    className="btn"
+                    style={{ padding: '7px 12px' }}
+                    onClick={() => {
+                      stopSpeaking();
+                      listenOnce(lang);
+                    }}
+                  >
+                    <Mic size={14} /> Speak
+                  </button>
+                )}
+                {callPhase === 'listening' && (
+                  <button type="button" className="btn secondary" style={{ padding: '7px 12px' }} onClick={() => { try { recRef.current?.stop(); } catch {} }}>
+                    <MicOff size={14} /> Stop Mic
+                  </button>
+                )}
+                <button type="button" className="btn" style={{ background: '#B91C1C', borderColor: '#B91C1C', padding: '7px 12px' }} onClick={endVoiceCall}>
+                  <PhoneOff size={14} /> End Call
+                </button>
+              </div>
+            </div>
+
+            <canvas
+              ref={canvasRef}
+              width={540}
+              height={42}
+              style={{ width: '100%', height: 42, background: '#F4F9F9', borderRadius: 10, border: '1px solid #E3ECEE' }}
+            />
+
+            {liveTranscript && (
+              <div className="subbox" style={{ background: '#F0F8F7' }}>
+                <b>Listening:</b> {liveTranscript}
+              </div>
+            )}
+
+            {voiceNote && <p className="small muted" style={{ margin: 0 }}>{voiceNote}</p>}
+
+            <div className="doclist" style={{ maxHeight: 260, overflowY: 'auto' }}>
+              {dialogue.map((d, i) => (
+                <div key={i} className={d.emergency ? 'notice error-box' : 'subbox'} style={{ textAlign: 'left' }}>
+                  <div>
+                    <b>{d.speaker === 'user' ? 'You' : 'MEDISYNC AI'}:</b> {d.text}
+                  </div>
+                  {d.nav?.target_view && setView && (
+                    <button
+                      type="button"
+                      className="btn secondary"
+                      style={{ marginTop: 8, padding: '5px 10px', fontSize: 12 }}
+                      onClick={() => setView(d.nav.target_view)}
+                    >
+                      {d.nav.label || `Open ${d.nav.target_view}`}
+                    </button>
+                  )}
+                </div>
               ))}
             </div>
 
-            <form style={{ display: 'flex', gap: 8 }} onSubmit={(e) => { e.preventDefault(); sendTurn(); }}>
-              <input value={turnInput} onChange={(e) => setTurnInput(e.target.value)} placeholder="Simulate caller utterance over WebSocket..." />
-              <button type="submit" className="btn"><Send size={14} /> Send Turn</button>
+            <form
+              style={{ display: 'flex', gap: 8 }}
+              onSubmit={(e) => {
+                e.preventDefault();
+                handleUserUtterance(typedTurn, lang);
+              }}
+            >
+              <input
+                value={typedTurn}
+                onChange={(e) => setTypedTurn(e.target.value)}
+                placeholder="Or type your question here…"
+                disabled={callPhase === 'thinking'}
+              />
+              <button type="submit" className="btn" disabled={callPhase === 'thinking' || !typedTurn.trim()}>
+                <Send size={15} /> Send
+              </button>
             </form>
 
-            {turnsLog.length > 0 && (
-              <div className="doclist">
-                {turnsLog.map((t, i) => (
-                  <div key={i} className={t.red_flag_triggered ? 'notice error-box' : 'subbox'}>
-                    <div>
-                      <b>{t.speaker === 'caller' ? 'Caller' : 'InsuraCall AI'} ({t.language?.toUpperCase()}):</b> {t.speaker === 'caller' ? t.text : t.reply_text}
-                    </div>
-                    {t.intent && (
-                      <div className="small muted" style={{ marginTop: 4 }}>
-                        Intent: <code>{t.intent}</code> · Latency: {t.latency_ms} ms {t.voiceback_status ? `· VoiceBack: ${t.voiceback_status}` : ''}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>
-            )}
+            <label style={{ display: 'flex', alignItems: 'center', gap: 8, margin: 0, cursor: 'pointer' }}>
+              <input type="checkbox" checked={handsFree} onChange={(e) => setHandsFree(e.target.checked)} style={{ width: 'auto' }} />
+              <span>Keep listening automatically for follow-up questions</span>
+            </label>
           </div>
         )}
-      </div>
 
-      <div className="panel">
-        <h3>Authorized Call History ({sessions.length})</h3>
-        {!sessions.length ? (
-          <p className="small muted">No InsuraCall sessions recorded yet.</p>
-        ) : (
-          <div className="doclist">
-            {sessions.map((s) => (
-              <div key={s.id} className="docrow">
-                <div className="docicon"><PhoneCall size={16} /></div>
-                <div>
-                  <b>{s.is_local_pipeline_test ? 'Local Pipeline Test' : 'Inbound Call'} ({s.language.toUpperCase()}) · {s.status}</b>
-                  <span>{stamp(s.started_at)} · {s.summary || `${(s.turns || []).length} turn(s)`}</span>
+        <hr style={{ border: 0, borderTop: '1px solid #E6EEF0', margin: '22px 0 14px' }} />
+
+        <div style={{ textAlign: 'left' }}>
+          <button
+            type="button"
+            className="textbtn"
+            style={{ width: '100%', display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 6, padding: '6px 0', fontSize: 13.5 }}
+            aria-expanded={showLinking}
+            onClick={() => setShowLinking((s) => !s)}
+          >
+            <LockKeyhole size={14} /> Optional: Link personal medical records {pinStatus?.linked ? `(${pinStatus.masked_phone})` : ''}
+            <ChevronDown size={14} style={{ transform: showLinking ? 'rotate(180deg)' : 'none', transition: 'transform 0.15s' }} />
+          </button>
+
+          {showLinking && (
+            <div className="stack-lg" style={{ marginTop: 14, gap: 14 }}>
+              <form className="subbox" style={{ background: '#F8FBFC' }} onSubmit={savePin}>
+                <p className="small muted" style={{ marginBottom: 10 }}>
+                  Optional: link your mobile number and create a 4–6 digit PIN if you ever want to unlock personal Health Passport or lab summaries on a regular phone call. General health questions work without linking.
+                </p>
+                <div className="inline-form">
+                  <div>
+                    <label style={{ marginTop: 0 }}>Mobile Number</label>
+                    <div style={{ display: 'flex', gap: 6 }}>
+                      <input value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98XXXXXXXX" required />
+                      <button type="button" className="btn secondary" onClick={sendPhoneOtp} disabled={busy || !phone.trim()}>Send OTP</button>
+                    </div>
+                  </div>
+                  <div>
+                    <label style={{ marginTop: 0 }}>OTP Code</label>
+                    <input value={otpCode} onChange={(e) => setOtpCode(e.target.value)} placeholder="6-digit OTP" maxLength={8} />
+                  </div>
+                  <div>
+                    <label style={{ marginTop: 0 }}>4–6 Digit Call PIN</label>
+                    <input type="password" pattern="\d{4,6}" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value)} placeholder="4–6 digits" required />
+                  </div>
                 </div>
-                <span className={'badge ' + (s.auth_verified ? 'good' : 'neutral')}>{s.auth_verified ? 'PIN VERIFIED' : 'GUEST'}</span>
-                <button type="button" className="icon-del" onClick={() => deleteSession(s.id)} title="Delete session"><Trash2 size={15} /></button>
-              </div>
-            ))}
-          </div>
-        )}
+                {otpNotice && <p className="small muted" style={{ marginBottom: 8 }}>{otpNotice}</p>}
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', marginTop: 6 }}>
+                  <input type="checkbox" checked={consentPhi} onChange={(e) => setConsentPhi(e.target.checked)} style={{ width: 'auto' }} />
+                  <span>Allow sharing personal medical summaries after PIN check</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', marginTop: 6 }}>
+                  <input type="checkbox" checked={consentTranscript} onChange={(e) => setConsentTranscript(e.target.checked)} style={{ width: 'auto' }} />
+                  <span>Save text summaries of my calls in account history</span>
+                </label>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', marginTop: 6 }}>
+                  <input type="checkbox" checked={consentRec} onChange={(e) => setConsentRec(e.target.checked)} style={{ width: 'auto' }} />
+                  <span>Allow audio recording retention (off by default)</span>
+                </label>
+                <button type="submit" className="btn" style={{ marginTop: 12 }} disabled={busy}>Save Phone &amp; PIN Settings</button>
+              </form>
+
+              {sessions.length > 0 && (
+                <div>
+                  <b className="small">Saved Phone Call History ({sessions.length})</b>
+                  <div className="doclist" style={{ marginTop: 8 }}>
+                    {sessions.map((s) => (
+                      <div key={s.id} className="docrow">
+                        <div className="docicon"><PhoneCall size={15} /></div>
+                        <div>
+                          <b>{s.language.toUpperCase()} Call · {s.status}</b>
+                          <span>{stamp(s.started_at)} · {s.summary || `${(s.turns || []).length} turn(s)`}</span>
+                        </div>
+                        <button type="button" className="icon-del" onClick={() => deleteSession(s.id)} title="Delete call"><Trash2 size={14} /></button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        <button
+          type="button"
+          className="sos-banner-btn"
+          style={{ marginTop: 16, justifyContent: 'center', gap: 8 }}
+          onClick={() => (setView ? setView('emergency') : (window.location.href = 'tel:112'))}
+        >
+          <ShieldAlert size={16} /> Emergency SOS — 112
+        </button>
       </div>
     </div>
   );

@@ -135,6 +135,7 @@ def detect_voice_navigation_intent(question: str) -> dict | None:
         ("family", ("family health", "family dashboard", "परिवार", "कुटुंब", "குடும்ப")),
         ("schemes", ("government scheme", "pmjay", "ayushman", "jan aushadhi", "योजना", "आयुष्मान", "திட்டம்")),
         ("caretwin", ("caretwin", "compare hospitals", "pathway")),
+        ("findcare", ("find hospital", "nearby hospital", "find clinic", "nearby care", "find doctor", "नजदीकी अस्पताल", "जवळचे रुग्णालय", "மருத்துவமனை")),
         ("insuracall", ("insuracall", "call assistant", "phone call", "फोन कॉल")),
         ("finance", ("insurafinance", "cost calculator", "affordability", "खर्च")),
     ]
@@ -1250,56 +1251,15 @@ def _call_configured_llm(
     system_prompt: str,
     conversation_history: list[dict] | None = None,
 ) -> tuple[str | None, str, str]:
-    """Call configured OpenAI-compatible LLM or local Ollama cleanly. Returns (text, method, model_name)."""
-    llm_url = os.getenv("LLM_API_URL", "").strip().rstrip("/")
-    llm_key = os.getenv("LLM_API_KEY", "").strip()
-    llm_model = os.getenv("LLM_MODEL", "").strip() or "gpt-4o-mini"
-    if llm_url and llm_key:
-        msgs = [{"role": "system", "content": system_prompt}]
-        for h in (conversation_history or [])[-6:]:
-            role = "assistant" if str(h.get("speaker") or h.get("role")).lower() in {"assistant", "bot"} else "user"
-            txt = str(h.get("text") or h.get("content") or "").strip()
-            if txt:
-                msgs.append({"role": role, "content": txt[:600]})
-        msgs.append({"role": "user", "content": prompt})
-        try:
-            payload = json.dumps({"model": llm_model, "messages": msgs, "temperature": 0.15, "max_tokens": 420}).encode()
-            req = urllib.request.Request(
-                f"{llm_url}/chat/completions",
-                data=payload,
-                headers={"Content-Type": "application/json", "Authorization": f"Bearer {llm_key}"},
-            )
-            with urllib.request.urlopen(req, timeout=14) as response:
-                data = json.load(response)
-            txt = ((data.get("choices") or [{}])[0].get("message") or {}).get("content", "").strip()
-            if txt:
-                return txt, "live_llm_grounded", llm_model
-        except Exception:
-            pass
+    """Call configured LLM (Gemini, OpenAI-compatible, or local Ollama) cleanly. Returns (text, method, model_name)."""
+    from response_validator import invoke_configured_llm
 
-    model = os.getenv("OLLAMA_MODEL", "").strip()
-    ollama_url = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").strip().rstrip("/")
-    if model and (_OLLAMA_CB["failed_at"] == 0.0 or (time.monotonic() - _OLLAMA_CB["failed_at"]) > 60.0):
-        try:
-            with urllib.request.urlopen(urllib.request.Request(f"{ollama_url}/api/tags"), timeout=1.0) as chk:
-                if chk.status != 200:
-                    raise RuntimeError("Ollama unreachable")
-            hist_txt = "\n".join(
-                f"{h.get('speaker', h.get('role', 'user'))}: {str(h.get('text', h.get('content', '')))[:240]}"
-                for h in (conversation_history or [])[-4:]
-            )
-            full_prompt = f"{system_prompt}\n\nRECENT CONTEXT:\n{hist_txt}\n\n{prompt}" if hist_txt else f"{system_prompt}\n\n{prompt}"
-            payload = json.dumps({"model": model, "prompt": full_prompt, "stream": False, "options": {"temperature": 0.1, "num_predict": 320}}).encode()
-            req = urllib.request.Request(f"{ollama_url}/api/generate", data=payload, headers={"Content-Type": "application/json"})
-            with urllib.request.urlopen(req, timeout=25) as response:
-                result = json.load(response)
-            if result.get("response", "").strip():
-                _OLLAMA_CB["failed_at"] = 0.0
-                return result["response"].strip(), "ollama_rag", model
-        except Exception:
-            _OLLAMA_CB["failed_at"] = time.monotonic()
-
-    return None, "degraded_deterministic_rag", "hybrid_tfidf_lexical_fallback"
+    txt, method, model_name, _is_live = invoke_configured_llm(
+        system_prompt=system_prompt,
+        user_prompt=prompt,
+        conversation_history=conversation_history,
+    )
+    return txt, method, model_name
 
 
 def answer(

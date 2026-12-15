@@ -82,6 +82,11 @@ export default function AgentExecutionDashboard({ token, setNotice }) {
 
   const stepMap = Object.fromEntries(shownSteps.map((s) => [s.name, s]));
   const conf = telemetry?.confidence_indicators || {};
+  const fmtPct = (raw) => {
+    const n = Number(raw || 0);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.round(n > 1 ? Math.min(100, n) : n * 100);
+  };
 
   return (
     <div className="stack-lg">
@@ -114,7 +119,7 @@ export default function AgentExecutionDashboard({ token, setNotice }) {
         </div>
         <div className="statcard">
           <div className="muted small">OCR Extraction Confidence</div>
-          <div className="statvalue">{conf.ocr_extraction_confidence != null ? `${Math.round(conf.ocr_extraction_confidence * 100)}%` : 'No Report'}</div>
+          <div className="statvalue">{conf.ocr_extraction_confidence != null ? `${fmtPct(conf.ocr_extraction_confidence)}%` : 'No Report'}</div>
           <div className="small muted">DTI Score: {conf.dti_score ?? '—'}/100</div>
         </div>
         <div className="statcard">

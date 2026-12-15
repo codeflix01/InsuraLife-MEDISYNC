@@ -109,9 +109,16 @@ def invoke_configured_llm(
         elif prov["provider"] == "google_gemini":
             gkey = os.getenv("GEMINI_API_KEY", "").strip()
             url = f"https://generativelanguage.googleapis.com/v1beta/models/{prov['model']}:generateContent?key={gkey}"
+            gemini_contents = []
+            for h in (conversation_history or [])[-6:]:
+                role = "model" if str(h.get("speaker") or h.get("role")).lower() in {"assistant", "bot", "model"} else "user"
+                txt = str(h.get("text") or h.get("content") or "").strip()
+                if txt:
+                    gemini_contents.append({"role": role, "parts": [{"text": txt[:600]}]})
+            gemini_contents.append({"role": "user", "parts": [{"text": user_prompt}]})
             body = json.dumps({
                 "system_instruction": {"parts": [{"text": system_prompt}]},
-                "contents": [{"role": "user", "parts": [{"text": user_prompt}]}],
+                "contents": gemini_contents,
                 "generationConfig": {"temperature": 0.15, "maxOutputTokens": 500},
             }).encode()
             req = urllib.request.Request(url, data=body, headers={"Content-Type": "application/json"})
@@ -276,6 +283,13 @@ def _deterministic_evidence_synthesis(
         "hi": "नोट: मैं एक AI स्वास्थ्य सहायक हूँ, डॉक्टर नहीं। व्यक्तिगत निदान व उपचार के लिए योग्य डॉक्टर से परामर्श करें।",
         "mr": "टीप: मी एक AI आरोग्य सहाय्यक आहे, डॉक्टर नाही. वैयक्तिक निदानासाठी डॉक्टरांचा सल्ला घ्या.",
         "ta": "குறிப்பு: நான் ஒரு AI உதவியாளர் மட்டுமே, மருத்துவர் அல்ல. மருத்துவ ஆலோசனைக்கு மருத்துவரை அணுகவும்.",
+        "te": "గమనిక: నేను AI ఆరోగ్య సహాయకుడిని మాత్రమే, వైద్యుడిని కాదు. వ్యక్తిగత నిర్ధారణ కోసం వైద్యుడిని సంప్రదించండి.",
+        "kn": "ಗಮನಿಸಿ: ನಾನು AI ಆರೋಗ್ಯ ಸಹಾಯಕ ಮಾತ್ರ, ವೈದ್ಯರಲ್ಲ. ದಯವಿಟ್ಟು ಅರ್ಹ ವೈದ್ಯರನ್ನು ಸಂಪರ್ಕಿಸಿ.",
+        "ml": "കുറിപ്പ്: ഞാൻ ഒരു AI ആരോഗ്യ സഹായിയാണ്, ഡോക്ടറല്ല. കൃത്യമായ രോഗനിർണ്ണയത്തിന് ഡോക്ടറെ സമീപിക്കുക.",
+        "gu": "નોંધ: હું AI આરોગ્ય સહાયક છું, ડૉક્ટર નથી. વ્યક્તિગત નિદાન માટે યોગ્ય ડૉક્ટરની સલાહ લો.",
+        "bn": "দ্রষ্টব্য: আমি একজন AI স্বাস্থ্য সহায়ক, ডাক্তার নই। ব্যক্তিগত রোগ নির্ণয়ের জন্য ডাক্তারের পরামর্শ নিন।",
+        "pa": "ਨੋਟ: ਮੈਂ AI ਸਿਹਤ ਸਹਾਇਕ ਹਾਂ, ਡਾਕਟਰ ਨਹੀਂ। ਸਹੀ ਜਾਂਚ ਲਈ ਡਾਕਟਰ ਦੀ ਸਲਾਹ ਲਓ।",
+        "or": "ସୂଚନା: ମୁଁ ଜଣେ AI ସ୍ୱାସ୍ଥ୍ୟ ସହାୟକ, ଡାକ୍ତର ନୁହେଁ। ବ୍ୟକ୍ତିଗତ ଚିକିତ୍ସା ପାଇଁ ଡାକ୍ତରଙ୍କ ପରାମର୍ଶ ନିଅନ୍ତୁ।",
     }.get(lang, "Note: I am an AI health assistant, not a doctor. Consult a qualified clinician.")
 
     bullets = "\n".join(f"• {pt}" for pt in summary_points[:4])

@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Mic,
   MicOff,
+  PhoneCall,
   RotateCcw,
   Send,
   Sparkles,
@@ -15,6 +16,7 @@ import {
 } from 'lucide-react';
 import { request, stamp } from '../api';
 import { enqueueOfflineItem } from '../offlineStore';
+import ActionPlanView from './ActionPlanView';
 import InsuraAI from './InsuraAI';
 
 const BCP47 = { en: 'en-IN', hi: 'hi-IN', mr: 'mr-IN', ta: 'ta-IN' };
@@ -33,9 +35,9 @@ const DEMO_SCENARIOS = [
   { label: 'Tamil Greeting & Guidance', lang: 'ta', text: 'வணக்கம், எனக்கு காய்ச்சல் உள்ளது' },
 ];
 
-export default function MedisyncVoiceAndSymptoms({ token, userId, busy, run, setNotice, setView, onStateChanged }) {
-  const [tab, setTab] = useState('voice'); // voice | symptoms | insurabot
-  const [lang, setLang] = useState('hi');
+export default function MedisyncVoiceAndSymptoms({ token, userId, dash, busy, run, setNotice, setView, onStateChanged, initialTab = 'insurabot', defaultLang = 'hi' }) {
+  const [tab, setTab] = useState(initialTab); // insurabot | voice | symptoms | plan
+  const [lang, setLang] = useState(defaultLang && BCP47[defaultLang] ? defaultLang : 'hi');
   const [lowLiteracy, setLowLiteracy] = useState(false);
 
   // Voice assistant state (real Web Speech API + Web Audio Waveform + text fallback)
@@ -122,6 +124,12 @@ export default function MedisyncVoiceAndSymptoms({ token, userId, busy, run, set
       // Graceful fallback when mic stream isn't granted
     }
   };
+
+  useEffect(() => {
+    if (initialTab && ['insurabot', 'voice', 'symptoms', 'plan'].includes(initialTab)) {
+      setTab(initialTab);
+    }
+  }, [initialTab]);
 
   useEffect(() => {
     loadSymHistory();
@@ -332,33 +340,39 @@ export default function MedisyncVoiceAndSymptoms({ token, userId, busy, run, set
   return (
     <>
       <div className="sectionhead">
-        <div className="section-icon"><Mic size={21} /></div>
+        <div className="section-icon"><Bot size={21} /></div>
         <div style={{ flex: 1 }}>
-          <h2>Regional Voice AI, VoiceBack &amp; Symptom Triage</h2>
-          <p>Live Marathi, Hindi, Tamil &amp; English speech recognition, real mic waveform, VoiceBack teach-back verification, and symptom assessment.</p>
+          <h2>AI Health Assistant</h2>
+          <p>Ask questions, talk naturally by voice, check symptoms, or review your personal care plan in your preferred language.</p>
         </div>
         <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          <select value={lang} onChange={(e) => setLang(e.target.value)} style={{ width: 'auto', padding: '8px 12px' }}>
+          <button type="button" className="btn peach" onClick={() => setView('insuracall')}>
+            <PhoneCall size={15} /> Call AI
+          </button>
+          <select value={lang} onChange={(e) => setLang(e.target.value)} style={{ width: 'auto', padding: '8px 12px' }} aria-label="Assistant language">
+            <option value="en">English</option>
             <option value="hi">हिन्दी (Hindi)</option>
             <option value="mr">मराठी (Marathi)</option>
             <option value="ta">தமிழ் (Tamil)</option>
-            <option value="en">English (IN)</option>
           </select>
           <button type="button" className={'btn secondary ' + (lowLiteracy ? 'active-outline' : '')} onClick={() => setLowLiteracy((v) => !v)}>
-            {lowLiteracy ? 'Standard View' : 'Simple Icon Mode'}
+            {lowLiteracy ? 'Standard View' : 'Large Buttons'}
           </button>
         </div>
       </div>
 
       <div className="segmented-bar">
+        <button type="button" className={tab === 'insurabot' ? 'active' : ''} onClick={() => setTab('insurabot')}>
+          Ask AI (Chat)
+        </button>
         <button type="button" className={tab === 'voice' ? 'active' : ''} onClick={() => setTab('voice')}>
-          Live Voice &amp; VoiceBack AI
+          Talk by Voice
         </button>
         <button type="button" className={tab === 'symptoms' ? 'active' : ''} onClick={() => setTab('symptoms')}>
-          Symptom Assessment &amp; Red Flags
+          Check Symptoms
         </button>
-        <button type="button" className={tab === 'insurabot' ? 'active' : ''} onClick={() => setTab('insurabot')}>
-          Full Chat History (InsuraBot)
+        <button type="button" className={tab === 'plan' ? 'active' : ''} onClick={() => setTab('plan')}>
+          My Care Plan
         </button>
       </div>
 
@@ -366,9 +380,9 @@ export default function MedisyncVoiceAndSymptoms({ token, userId, busy, run, set
         <div className="two-cols">
           <div className="panel">
             <div className="panelhead">
-              <h3>Two-Way Voice Console ({LANG_NAMES[lang]})</h3>
+              <h3>Voice Conversation ({LANG_NAMES[lang]})</h3>
               <span className={'badge ' + (speechAvailable ? 'good' : 'warn')}>
-                {speechAvailable ? 'Web Speech STT/TTS Ready' : 'Text Fallback Mode'}
+                {speechAvailable ? 'Voice Ready' : 'Type Mode Ready'}
               </span>
             </div>
 
@@ -574,6 +588,10 @@ export default function MedisyncVoiceAndSymptoms({ token, userId, busy, run, set
 
       {tab === 'insurabot' && (
         <InsuraAI token={token} busy={busy} run={run} setNotice={setNotice} onStateChanged={onStateChanged} />
+      )}
+
+      {tab === 'plan' && (
+        <ActionPlanView token={token} dash={dash} setView={setView} setNotice={setNotice} />
       )}
     </>
   );
