@@ -9,10 +9,25 @@ import time
 from typing import Any
 import uuid
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field
 
 from db import hash_password, now_iso
+from livekit_service import (
+    get_active_livekit_agent,
+    get_livekit_status,
+    is_livekit_configured,
+    start_livekit_call_session,
+    stop_livekit_call_session,
+    verify_session_control_token,
+)
+from telephony_adapter import (
+    build_plivo_stream_xml,
+    evaluate_indian_pstn_providers,
+    normalize_inbound_telephony_payload,
+    verify_plivo_signature_v2,
+    verify_plivo_signature_v3,
+)
 from insuracall import (
     SPOKEN_GREETINGS,
     call_sarvam_stt_async,
@@ -71,6 +86,16 @@ class VoiceTtsBody(BaseModel):
     text: str = Field(min_length=1, max_length=1200)
     language: str = Field(default="hi", max_length=10)
     voice_gender: str = Field(default="female", pattern=r"^(female|male)$")
+
+
+class LiveKitSessionStartBody(BaseModel):
+    language: str = Field(default="hi", max_length=10)
+    voice_gender: str = Field(default="female", pattern=r"^(female|male)$")
+    consent_transcript: bool = False
+
+
+class LiveKitLanguageBody(BaseModel):
+    language: str = Field(min_length=2, max_length=10)
 
 
 def build_insuracall_router(database, orchestrator, settings, user_from_token, build_dashboard_fn) -> APIRouter:
@@ -257,6 +282,174 @@ def build_insuracall_router(database, orchestrator, settings, user_from_token, b
             "expires_at": exp_ts,
             "greeting": SPOKEN_GREETINGS["en"],
         }
+
+    @router.post("/api/insuracall/plivo/inbound")
+    async def plivo_inbound_telephony_webhook(
+        request: Request,
+        x_plivo_signature_v3: str = Header(default="", alias="X-Plivo-Signature-V3"),
+        x_plivo_signature_v3_nonce: str = Header(default="", alias="X-Plivo-Signature-V3-Nonce"),
+        x_plivo_signature_v2: str = Header(default="", alias="X-Plivo-Signature-V2"),
+        x_plivo_signature_v2_nonce: str = Header(default="", alias="X-Plivo-Signature-V2-Nonce"),
+    ):
+        """Provider-independent Plivo Voice XML inbound webhook with bidirectional <Stream> audio."""
+        raw = await request.body()
+        norm = normalize_inbound_telephony_payload(raw, provider="plivo")
+        full_url = str(request.url)
+
+        sig_ok = False
+        if x_plivo_signature_v3:
+            sig_ok = verify_plivo_signature_v3(
+                request.method,
+                full_url,
+                x_plivo_signature_v3_nonce,
+                x_plivo_signature_v3,
+                settings.telephony_api_secret,
+                mode=settings.mode,
+            )
+        elif x_plivo_signature_v2:
+            sig_ok = verify_plivo_signature_v2(
+                full_url,
+                x_plivo_signature_v2_nonce,
+                x_plivo_signature_v2,
+                settings.telephony_api_secret,
+                mode=settings.mode,
+            )
+        elif not settings.telephony_api_secret and str(settings.mode).upper() != "PRODUCTION":
+            sig_ok = True
+
+        if not sig_ok:
+            raise HTTPException(401, "Unauthorized or missing Plivo webhook signature")
+
+        nonce_key = f"plivo:{x_plivo_signature_v3 or x_plivo_signature_v2}:{norm['call_sid']}"
+        if (x_plivo_signature_v3 or x_plivo_signature_v2) and not check_and_record_webhook_nonce(database, nonce_key):
+            raise HTTPException(409, "Duplicate Plivo webhook delivery rejected")
+
+        call_sid = norm["call_sid"] or str(uuid.uuid4())
+        caller_from = norm["caller_from"]
+        sid = str(uuid.uuid4())
+        ts = now_iso()
+        exp_ts = (datetime.now(timezone.utc) + timedelta(minutes=45)).isoformat()
+        p_hash = hash_phone(caller_from) if len("".join(c for c in caller_from if c.isdigit())) >= 10 else ""
+
+        with database.connect() as con:
+            con.execute(
+                """
+                INSERT INTO insuracall_sessions(
+                    id, provider_call_sid, provider_name, caller_phone_hash, is_guest, auth_verified,
+                    language, status, started_at, expires_at, consent_transcript, consent_recording, is_local_pipeline_test
+                ) VALUES (?,?,?,?,1,0,'hi','RINGING',?,?,0,0,0)
+                """,
+                (sid, call_sid, "PLIVO", p_hash, ts, exp_ts),
+            )
+        ws_tok = create_ws_audio_token(sid, settings.jwt_secret, user_id=None, ttl_minutes=45)
+        base_ws = (settings.public_audio_websocket_url or "").rstrip("/")
+        if not base_ws:
+            base_ws = f"wss://{request.url.netloc}/api/insuracall/ws"
+        ws_url = f"{base_ws}/{sid}?ws_token={ws_tok}"
+        xml_body = build_plivo_stream_xml(ws_url, bidirectional=True)
+        return Response(content=xml_body, media_type="application/xml")
+
+    @router.get("/api/insuracall/telephony/providers")
+    def telephony_providers_evaluation():
+        return evaluate_indian_pstn_providers(settings)
+
+    @router.get("/api/insuracall/livekit/status")
+    def livekit_status_endpoint():
+        return get_livekit_status(settings)
+
+    def _optional_caller_user(authorization: str) -> dict[str, Any] | None:
+        if not authorization or not authorization.startswith("Bearer "):
+            return None
+        try:
+            return user_from_token(authorization)
+        except Exception:
+            return None
+
+    def _authorize_livekit_session(session_id: str, authorization: str, control_token: str) -> dict[str, Any]:
+        with database.connect() as con:
+            sess = con.execute("SELECT * FROM insuracall_sessions WHERE id=?", (session_id,)).fetchone()
+        if not sess:
+            raise HTTPException(404, "LiveKit session not found")
+        if control_token and verify_session_control_token(control_token, session_id, settings.jwt_secret):
+            return dict(sess)
+        caller = _optional_caller_user(authorization)
+        if caller and sess["user_id"] and int(caller["id"]) == int(sess["user_id"]):
+            return dict(sess)
+        raise HTTPException(403, "Valid session control token or owning account Bearer token required.")
+
+    @router.post("/api/insuracall/livekit/session")
+    async def create_livekit_voice_session(
+        body: LiveKitSessionStartBody,
+        authorization: str = Header(default=""),
+    ):
+        """Provision a real-time LiveKit WebRTC voice room + short-lived JWT without forcing registration."""
+        if not is_livekit_configured(settings):
+            raise HTTPException(
+                503,
+                detail={
+                    "error": "LiveKit Cloud credentials are not configured.",
+                    "status": get_livekit_status(settings),
+                },
+            )
+        user_row = _optional_caller_user(authorization)
+        return await start_livekit_call_session(
+            database=database,
+            orchestrator=orchestrator,
+            settings=settings,
+            user_row=user_row,
+            language=body.language,
+            voice_gender=body.voice_gender,
+            consent_transcript=bool(body.consent_transcript and user_row),
+            build_dashboard_fn=build_dashboard_fn,
+            spawn_agent=True,
+        )
+
+    @router.post("/api/insuracall/livekit/session/{session_id}/language")
+    async def switch_livekit_session_language(
+        session_id: str,
+        body: LiveKitLanguageBody,
+        authorization: str = Header(default=""),
+        x_call_control_token: str = Header(default="", alias="X-Call-Control-Token"),
+    ):
+        _authorize_livekit_session(session_id, authorization, x_call_control_token)
+        agent = get_active_livekit_agent(session_id)
+        if agent is not None:
+            await agent.set_language(body.language)
+        else:
+            with database.connect() as con:
+                con.execute("UPDATE insuracall_sessions SET language=? WHERE id=?", (body.language, session_id))
+        return {"ok": True, "session_id": session_id, "language": body.language}
+
+    @router.post("/api/insuracall/livekit/session/{session_id}/text")
+    async def send_livekit_text_fallback(
+        session_id: str,
+        body: CallTurnBody,
+        authorization: str = Header(default=""),
+        x_call_control_token: str = Header(default="", alias="X-Call-Control-Token"),
+    ):
+        _authorize_livekit_session(session_id, authorization, x_call_control_token)
+        agent = get_active_livekit_agent(session_id)
+        if agent is not None:
+            await agent.handle_user_utterance(body.text, body.language)
+            return {"ok": True, "session_id": session_id, "dispatched_to_room_agent": True}
+        out = process_insuracall_turn(
+            database=database,
+            orchestrator=orchestrator,
+            session_id=session_id,
+            caller_text=body.text,
+            requested_language=body.language,
+            build_dashboard_fn=build_dashboard_fn,
+        )
+        return {"ok": True, "session_id": session_id, "dispatched_to_room_agent": False, **out}
+
+    @router.post("/api/insuracall/livekit/session/{session_id}/end")
+    async def end_livekit_voice_session(
+        session_id: str,
+        authorization: str = Header(default=""),
+        x_call_control_token: str = Header(default="", alias="X-Call-Control-Token"),
+    ):
+        _authorize_livekit_session(session_id, authorization, x_call_control_token)
+        return await stop_livekit_call_session(database, session_id)
 
     @router.post("/api/insuracall/local-session")
     def start_local_pipeline_session(body: StartCallTestBody, user: dict = Depends(user_from_token)):

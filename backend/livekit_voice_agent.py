@@ -1,0 +1,427 @@
+"""InsuraCall Real-Time LiveKit WebRTC Voice Agent (Gemini + 8 Specialist Agents + Sarvam AI).
+
+Supports two execution modes:
+1. Embedded async room agent (`LiveKitVoiceSessionAgent`) launched per active call from FastAPI
+   for zero-extra-service single-container Railway deployment.
+2. Standalone `livekit-agents` worker (`run_livekit_agents_worker`) using `livekit.agents.cli`
+   if deployed horizontally on dedicated worker nodes.
+"""
+from __future__ import annotations
+
+import asyncio
+import base64
+from io import BytesIO
+import json
+import time
+from typing import Any, Callable
+import wave
+
+import numpy as np
+from livekit import rtc
+
+from config import Settings
+from db import Database, now_iso
+from insuracall import (
+    SPOKEN_GREETINGS,
+    SUPPORTED_LANG_CODES,
+    call_sarvam_stt_async,
+    call_sarvam_tts_async,
+    clear_temp_call_context,
+    pcm_rms_energy,
+    process_insuracall_turn,
+)
+
+AGENT_SAMPLE_RATE = 24000
+AGENT_NUM_CHANNELS = 1
+FRAME_MS = 20
+SAMPLES_PER_FRAME = (AGENT_SAMPLE_RATE * FRAME_MS) // 1000  # 480 samples
+INGEST_SAMPLE_RATE = 16000
+
+
+def decode_wav_b64_to_pcm24k_frames(wav_b64: str) -> list[bytes]:
+    """Decode WAV base64 audio into 20ms mono PCM16 frames @ 24kHz for LiveKit AudioSource."""
+    if not wav_b64:
+        return []
+    raw_wav = base64.b64decode(wav_b64)
+    with wave.open(BytesIO(raw_wav), "rb") as wf:
+        nchannels = wf.getnchannels()
+        sampwidth = wf.getsampwidth()
+        src_rate = wf.getframerate()
+        pcm_raw = wf.readframes(wf.getnframes())
+
+    if not pcm_raw or sampwidth != 2:
+        return []
+
+    samples = np.frombuffer(pcm_raw, dtype=np.int16).astype(np.float32)
+    if nchannels > 1:
+        samples = samples.reshape(-1, nchannels).mean(axis=1)
+
+    if src_rate != AGENT_SAMPLE_RATE and len(samples) > 1:
+        target_len = max(1, int(round(len(samples) * AGENT_SAMPLE_RATE / src_rate)))
+        x_old = np.linspace(0.0, 1.0, num=len(samples), endpoint=False)
+        x_new = np.linspace(0.0, 1.0, num=target_len, endpoint=False)
+        samples = np.interp(x_new, x_old, samples)
+
+    pcm_i16 = np.clip(np.round(samples), -32768, 32767).astype(np.int16)
+    frames: list[bytes] = []
+    for idx in range(0, len(pcm_i16), SAMPLES_PER_FRAME):
+        chunk = pcm_i16[idx : idx + SAMPLES_PER_FRAME]
+        if len(chunk) < SAMPLES_PER_FRAME:
+            pad = np.zeros(SAMPLES_PER_FRAME - len(chunk), dtype=np.int16)
+            chunk = np.concatenate([chunk, pad])
+        frames.append(chunk.tobytes())
+    return frames
+
+
+class LiveKitVoiceSessionAgent:
+    """Real-time bidirectional WebRTC room participant for an InsuraCall voice session."""
+
+    def __init__(
+        self,
+        *,
+        session_id: str,
+        room_name: str,
+        livekit_url: str,
+        agent_token: str,
+        database: Database,
+        orchestrator: Any,
+        settings: Settings,
+        language: str = "hi",
+        voice_gender: str = "female",
+        build_dashboard_fn: Callable[[dict], dict] | None = None,
+        on_close: Callable[[str], None] | None = None,
+    ) -> None:
+        self.session_id = session_id
+        self.room_name = room_name
+        self.livekit_url = livekit_url
+        self.agent_token = agent_token
+        self.database = database
+        self.orchestrator = orchestrator
+        self.settings = settings
+        self.language = language if language in SUPPORTED_LANG_CODES else "hi"
+        self.voice_gender = voice_gender
+        self.build_dashboard_fn = build_dashboard_fn
+        self.on_close = on_close
+
+        self.room = rtc.Room()
+        self.audio_source = rtc.AudioSource(AGENT_SAMPLE_RATE, AGENT_NUM_CHANNELS)
+        self.local_track: rtc.LocalAudioTrack | None = None
+
+        self._stop_event = asyncio.Event()
+        self._playback_cancel = asyncio.Event()
+        self._playback_task: asyncio.Task | None = None
+        self._track_tasks: set[asyncio.Task] = set()
+        self._is_speaking = False
+        self._turn_lock = asyncio.Lock()
+        self._last_activity = time.monotonic()
+
+    async def _emit_data(self, payload: dict[str, Any]) -> None:
+        """Send JSON state or live transcript updates over the LiveKit data channel."""
+        try:
+            if not self.room.isconnected():
+                return
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            await self.room.local_participant.publish_data(data, reliable=True, topic="insuracall")
+        except Exception:
+            pass
+
+    async def _set_state(self, state: str, **extra: Any) -> None:
+        await self._emit_data({"type": "state", "state": state, "language": self.language, **extra})
+
+    async def cancel_playback(self, notify_barge_in: bool = False) -> None:
+        """Interrupt active TTS audio playback cleanly on caller speech or hangup."""
+        self._playback_cancel.set()
+        self._is_speaking = False
+        try:
+            self.audio_source.clear_queue()
+        except Exception:
+            pass
+        if self._playback_task and not self._playback_task.done():
+            self._playback_task.cancel()
+            try:
+                await self._playback_task
+            except (asyncio.CancelledError, Exception):
+                pass
+        self._playback_task = None
+        if notify_barge_in:
+            await self._set_state("listening", barge_in=True)
+
+    async def _speak_text(self, text: str, lang: str) -> None:
+        """Synthesize Sarvam AI voice audio and stream 20ms frames into LiveKit AudioSource."""
+        self._playback_cancel.clear()
+        self._is_speaking = True
+        await self._set_state("speaking")
+        tts_b64, tts_status = await call_sarvam_tts_async(text, lang, self.voice_gender, self.settings)
+        if self._playback_cancel.is_set() or self._stop_event.is_set():
+            self._is_speaking = False
+            return
+
+        if not tts_b64:
+            await self._emit_data({"type": "tts_fallback", "text": text, "language": lang, "status": tts_status})
+            self._is_speaking = False
+            await self._set_state("listening")
+            return
+
+        frames = await asyncio.to_thread(decode_wav_b64_to_pcm24k_frames, tts_b64)
+        try:
+            for pcm_frame in frames:
+                if self._playback_cancel.is_set() or self._stop_event.is_set():
+                    break
+                frame = rtc.AudioFrame(
+                    data=pcm_frame,
+                    sample_rate=AGENT_SAMPLE_RATE,
+                    num_channels=AGENT_NUM_CHANNELS,
+                    samples_per_channel=SAMPLES_PER_FRAME,
+                )
+                await self.audio_source.capture_frame(frame)
+                await asyncio.sleep(0)
+        except asyncio.CancelledError:
+            raise
+        finally:
+            self._is_speaking = False
+            if not self._playback_cancel.is_set() and not self._stop_event.is_set():
+                await self._set_state("listening")
+
+    def _start_playback(self, text: str, lang: str) -> None:
+        if self._playback_task and not self._playback_task.done():
+            self._playback_task.cancel()
+        self._playback_task = asyncio.create_task(self._speak_text(text, lang))
+
+    async def handle_user_utterance(self, user_text: str, lang_hint: str | None = None) -> None:
+        """Execute safety screening + 8-agent RAG turn and stream spoken reply back."""
+        clean = (user_text or "").strip()
+        if not clean or self._stop_event.is_set():
+            return
+        self._last_activity = time.monotonic()
+        req_lang = lang_hint if (lang_hint in SUPPORTED_LANG_CODES) else self.language
+
+        async with self._turn_lock:
+            await self.cancel_playback()
+            await self._emit_data({"type": "transcript", "speaker": "user", "text": clean, "language": req_lang})
+            await self._set_state("thinking")
+            try:
+                out = await asyncio.to_thread(
+                    process_insuracall_turn,
+                    database=self.database,
+                    orchestrator=self.orchestrator,
+                    session_id=self.session_id,
+                    caller_text=clean,
+                    requested_language=req_lang,
+                    build_dashboard_fn=self.build_dashboard_fn,
+                )
+            except Exception as exc:
+                await self._emit_data({"type": "error", "detail": f"Turn processing failed: {str(exc)[:100]}"})
+                await self._set_state("listening")
+                return
+
+            self.language = out.get("language") or req_lang
+            await self._emit_data({
+                "type": "transcript",
+                "speaker": "assistant",
+                "text": out["reply_text"],
+                "language": self.language,
+                "emergency": bool(out.get("red_flag_triggered")),
+                "intent": out.get("intent", ""),
+                "ai_mode": out.get("ai_mode", ""),
+            })
+            self._start_playback(out["reply_text"], self.language)
+
+    async def _consume_remote_audio_track(self, track: rtc.Track) -> None:
+        """Read 20ms caller microphone audio frames, run VAD/barge-in, and stream through Sarvam STT."""
+        stream = rtc.AudioStream(
+            track,
+            sample_rate=INGEST_SAMPLE_RATE,
+            num_channels=1,
+            frame_size_ms=FRAME_MS,
+        )
+        speech_buffer = bytearray()
+        in_speech = False
+        speech_frames = 0
+        barge_frames = 0
+        silence_frames = 0
+
+        try:
+            async for event in stream:
+                if self._stop_event.is_set():
+                    break
+                pcm_bytes = bytes(event.frame.data)
+                if not pcm_bytes:
+                    continue
+                rms = pcm_rms_energy(pcm_bytes)
+
+                # While AI is speaking, require stronger voice energy + 4 frames (~80ms) to trigger barge-in
+                if self._is_speaking:
+                    if rms >= 750.0:
+                        barge_frames += 1
+                        if barge_frames >= 4:
+                            await self.cancel_playback(notify_barge_in=True)
+                            in_speech = True
+                            speech_frames = barge_frames
+                            silence_frames = 0
+                            speech_buffer.extend(pcm_bytes)
+                            barge_frames = 0
+                    else:
+                        barge_frames = 0
+                    continue
+
+                if rms >= 380.0:
+                    if not in_speech:
+                        in_speech = True
+                        speech_frames = 0
+                        silence_frames = 0
+                        await self._set_state("listening", vad_active=True)
+                    speech_frames += 1
+                    silence_frames = 0
+                    speech_buffer.extend(pcm_bytes)
+                    self._last_activity = time.monotonic()
+                elif in_speech:
+                    silence_frames += 1
+                    speech_buffer.extend(pcm_bytes)
+
+                # Flush utterance after ~440ms natural silence OR 12s max turn length
+                should_flush = in_speech and (
+                    (speech_frames >= 8 and silence_frames >= 22)
+                    or len(speech_buffer) >= INGEST_SAMPLE_RATE * 2 * 12
+                )
+                if should_flush:
+                    raw_pcm = bytes(speech_buffer)
+                    speech_buffer = bytearray()
+                    in_speech = False
+                    speech_frames = 0
+                    silence_frames = 0
+                    if len(raw_pcm) < 3200:  # <100ms noise click
+                        continue
+                    await self._set_state("thinking")
+                    b64_pcm = base64.b64encode(raw_pcm).decode("ascii")
+                    transcript, stt_status = await call_sarvam_stt_async(b64_pcm, self.language, self.settings, codec="pcm16")
+                    if transcript and transcript.strip():
+                        await self.handle_user_utterance(transcript, self.language)
+                    else:
+                        await self._emit_data({"type": "stt_status", "status": stt_status})
+                        await self._set_state("listening")
+        except asyncio.CancelledError:
+            pass
+        finally:
+            await stream.aclose()
+
+    async def set_language(self, next_lang: str) -> None:
+        if next_lang in SUPPORTED_LANG_CODES:
+            self.language = next_lang
+            with self.database.connect() as con:
+                con.execute("UPDATE insuracall_sessions SET language=? WHERE id=?", (next_lang, self.session_id))
+            await self._emit_data({"type": "language_updated", "language": next_lang})
+
+    async def run(self) -> None:
+        """Connect to the LiveKit room, greet caller, and process bidirectional audio until end/disconnect."""
+        @self.room.on("track_subscribed")
+        def _on_track_subscribed(track: rtc.Track, publication: rtc.RemoteTrackPublication, participant: rtc.RemoteParticipant):
+            if track.kind == rtc.TrackKind.KIND_AUDIO:
+                t = asyncio.create_task(self._consume_remote_audio_track(track))
+                self._track_tasks.add(t)
+                t.add_done_callback(self._track_tasks.discard)
+
+        @self.room.on("data_received")
+        def _on_data_received(packet: rtc.DataPacket):
+            try:
+                msg = json.loads(packet.data.decode("utf-8"))
+            except Exception:
+                return
+            mtype = msg.get("type")
+            if mtype == "set_language" and msg.get("language"):
+                asyncio.create_task(self.set_language(str(msg["language"])))
+            elif mtype == "user_text" and msg.get("text"):
+                asyncio.create_task(self.handle_user_utterance(str(msg["text"]), msg.get("language") or self.language))
+            elif mtype == "interrupt":
+                asyncio.create_task(self.cancel_playback(notify_barge_in=True))
+            elif mtype == "end_call":
+                asyncio.create_task(self.stop())
+
+        @self.room.on("participant_disconnected")
+        def _on_participant_left(_participant: rtc.RemoteParticipant):
+            asyncio.create_task(self.stop())
+
+        try:
+            await self.room.connect(self.livekit_url, self.agent_token)
+            self.local_track = rtc.LocalAudioTrack.create_audio_track("medisync-ai-voice", self.audio_source)
+            await self.room.local_participant.publish_track(self.local_track)
+
+            with self.database.connect() as con:
+                con.execute("UPDATE insuracall_sessions SET status='LIVEKIT_CONNECTED' WHERE id=?", (self.session_id,))
+
+            greeting = SPOKEN_GREETINGS.get(self.language, SPOKEN_GREETINGS["en"])
+            await self._emit_data({"type": "transcript", "speaker": "assistant", "text": greeting, "language": self.language})
+            self._start_playback(greeting, self.language)
+
+            while not self._stop_event.is_set():
+                if time.monotonic() - self._last_activity > 1800:  # 30m max idle safeguard
+                    break
+                await asyncio.sleep(1.0)
+        except asyncio.CancelledError:
+            pass
+        except Exception as exc:
+            with self.database.connect() as con:
+                con.execute("UPDATE insuracall_sessions SET status='LIVEKIT_ERROR' WHERE id=?", (self.session_id,))
+            await self._emit_data({"type": "error", "detail": str(exc)[:120]})
+        finally:
+            await self.stop()
+
+    async def stop(self) -> None:
+        if self._stop_event.is_set():
+            return
+        self._stop_event.set()
+        await self.cancel_playback()
+        for t in list(self._track_tasks):
+            t.cancel()
+        try:
+            await self.room.disconnect()
+        except Exception:
+            pass
+        with self.database.connect() as con:
+            con.execute(
+                "UPDATE insuracall_sessions SET status=CASE WHEN status='ENDED' THEN 'ENDED' ELSE 'DISCONNECTED' END, ended_at=COALESCE(NULLIF(ended_at,''), ?) WHERE id=?",
+                (now_iso(), self.session_id),
+            )
+        clear_temp_call_context(self.session_id)
+        if self.on_close:
+            try:
+                self.on_close(self.session_id)
+            except Exception:
+                pass
+
+
+def create_livekit_agents_worker_entrypoint(
+    database: Database,
+    orchestrator: Any,
+    settings: Settings,
+    build_dashboard_fn: Callable[[dict], dict] | None = None,
+):
+    """Build a standalone `livekit-agents` AgentServer compatible entrypoint."""
+    from livekit.agents import AgentServer, JobContext
+
+    server = AgentServer()
+
+    @server.rtc_session()
+    async def medisync_rtc_session(ctx: JobContext):
+        await ctx.connect()
+        meta: dict[str, Any] = {}
+        try:
+            meta = json.loads(ctx.room.metadata or "{}") if ctx.room.metadata else {}
+        except Exception:
+            meta = {}
+        session_id = str(meta.get("session_id") or ctx.room.name)
+        lang = str(meta.get("language") or "hi")
+        agent = LiveKitVoiceSessionAgent(
+            session_id=session_id,
+            room_name=ctx.room.name,
+            livekit_url=settings.livekit_url,
+            agent_token="",
+            database=database,
+            orchestrator=orchestrator,
+            settings=settings,
+            language=lang,
+            build_dashboard_fn=build_dashboard_fn,
+        )
+        agent.room = ctx.room
+        await agent.run()
+
+    return server

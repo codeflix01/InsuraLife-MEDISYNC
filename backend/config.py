@@ -64,6 +64,9 @@ class Settings:
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.5-flash-lite"
     live_knowledge_fetch: bool = False
+    livekit_url: str = ""
+    livekit_api_key: str = ""
+    livekit_api_secret: str = ""
 
 
 def load_settings() -> Settings:
@@ -149,4 +152,7 @@ def load_settings() -> Settings:
         gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
         gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite",
         live_knowledge_fetch=os.environ.get("LIVE_KNOWLEDGE_FETCH", "false").strip().lower() in {"1", "true", "yes"},
+        livekit_url=os.environ.get("LIVEKIT_URL", "").strip(),
+        livekit_api_key=os.environ.get("LIVEKIT_API_KEY", "").strip(),
+        livekit_api_secret=os.environ.get("LIVEKIT_API_SECRET", "").strip(),
     )

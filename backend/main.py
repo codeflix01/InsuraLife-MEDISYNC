@@ -575,6 +575,7 @@ def readiness():
             "checks": checks,
             "telephony_configured": bool(SETTINGS.insuracall_phone_number and SETTINGS.telephony_api_key),
             "speech_configured": bool(SETTINGS.speech_api_key),
+            "livekit_configured": bool(SETTINGS.livekit_url and SETTINGS.livekit_api_key and SETTINGS.livekit_api_secret),
             "llm_configured": bool(llm_avail["configured"]),
             "llm_availability": llm_avail,
             "checked_at": now(),

@@ -649,6 +649,64 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   color: #FFFFFF;
   box-shadow: 0 0 0 10px rgba(71, 143, 142, 0.18);
 }
+.insuracall-orb.speaking {
+  background: #246563;
+  color: #FFFFFF;
+  animation: lkPulseTeal 1.4s ease-in-out infinite;
+}
+.insuracall-orb.listening {
+  background: #478F8E;
+  color: #FFFFFF;
+  box-shadow: 0 0 0 12px rgba(71, 143, 142, 0.22);
+}
+.insuracall-orb.thinking {
+  background: #F6A17C;
+  color: #1E282C;
+  box-shadow: 0 0 0 10px rgba(246, 161, 124, 0.25);
+}
+@keyframes lkPulseTeal {
+  0%, 100% { box-shadow: 0 0 0 6px rgba(71, 143, 142, 0.22); transform: scale(1); }
+  50% { box-shadow: 0 0 0 16px rgba(71, 143, 142, 0.08); transform: scale(1.03); }
+}
+.insuracall-timer {
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  letter-spacing: 0.04em;
+}
+.insuracall-controls {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+  margin-top: 8px;
+}
+.insuracall-circle-btn {
+  width: 56px;
+  height: 56px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: #F4F9F9;
+  color: var(--ink);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.15s, background 0.15s;
+}
+.insuracall-circle-btn.active {
+  background: #FEF3C7;
+  border-color: #F59E0B;
+  color: #92400E;
+}
+.insuracall-circle-btn.end {
+  width: 64px;
+  height: 64px;
+  border: 0;
+  background: #B91C1C;
+  color: #FFFFFF;
+  box-shadow: 0 8px 20px rgba(185, 28, 28, 0.28);
+}
 .lang-pill-group {
   display: flex;
   flex-wrap: wrap;

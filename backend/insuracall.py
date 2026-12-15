@@ -444,14 +444,19 @@ async def probe_provider_reachability(settings: Settings) -> dict[str, Any]:
 
 
 def get_insuracall_provider_status(settings: Settings) -> dict[str, Any]:
-    """Return strictly honest telephony & speech status — never marks LIVE from credentials alone."""
-    has_tel = bool(settings.telephony_provider and settings.insuracall_phone_number and settings.telephony_api_key and settings.telephony_api_secret)
+    """Return strictly honest LiveKit WebRTC, speech, & telephony status — never marks LIVE from credentials alone."""
+    from telephony_adapter import evaluate_indian_pstn_providers
+
+    has_tel = bool(settings.telephony_provider and settings.insuracall_phone_number and (settings.telephony_api_key or settings.telephony_account_id) and settings.telephony_api_secret)
     has_speech = bool(settings.speech_provider and settings.speech_api_key)
     has_wss = bool(settings.public_audio_websocket_url and settings.public_audio_websocket_url.startswith("wss://"))
     has_webhook = bool(settings.public_webhook_url and settings.public_webhook_url.startswith("https://"))
+    has_livekit = bool(settings.livekit_url and settings.livekit_api_key and settings.livekit_api_secret)
 
     if has_tel and has_speech and has_wss and has_webhook:
         svc_status = "CONFIGURED_REQUIRES_PSTN_VERIFICATION"
+    elif has_livekit and has_speech:
+        svc_status = "LIVEKIT_WEBRTC_READY_PSTN_PENDING"
     else:
         svc_status = "LOCAL_PIPELINE_READY_PSTN_UNCONFIGURED"
 
@@ -463,15 +468,20 @@ def get_insuracall_provider_status(settings: Settings) -> dict[str, Any]:
             "tts_status": f"ADAPTER_READY_{settings.speech_provider.upper()}" if has_speech else "UNCONFIGURED_REQUIRES_SPEECH_API_KEY",
         })
 
+    pstn_eval = evaluate_indian_pstn_providers(settings)
+
     return {
         "service_name": "InsuraCall AI",
-        "tagline": "Healthcare Is One Call Away — Works on any basic phone without internet",
+        "tagline": "Healthcare Is One Call Away — Works via internet WebRTC or basic phone",
+        "livekit_enabled": has_livekit,
+        "livekit_url": settings.livekit_url if has_livekit else "",
+        "internet_voice_transport": "LIVEKIT_WEBRTC" if has_livekit else "BROWSER_SPEECH_FALLBACK",
         "telephony_configured": has_tel,
         "speech_configured": has_speech,
         "websocket_configured": has_wss,
         "service_status": svc_status,
         "pstn_network_verified": False,
-        "telephony_provider": settings.telephony_provider or "NOT_CONFIGURED (Exotel AgentStream supported)",
+        "telephony_provider": settings.telephony_provider or "NOT_CONFIGURED (Exotel / Plivo supported)",
         "speech_provider": settings.speech_provider or "NOT_CONFIGURED (Sarvam AI supported)",
         "configured_phone_number": settings.insuracall_phone_number if has_tel else "",
         "public_webhook_url": settings.public_webhook_url or "",
@@ -480,15 +490,20 @@ def get_insuracall_provider_status(settings: Settings) -> dict[str, Any]:
         "emergency_number_india": "112",
         "ambulance_number_india": "108",
         "languages": langs,
+        "pstn_providers_evaluation": pstn_eval["evaluation"],
         "setup_requirements": [
-            "Register an authorized Indian telephony account (Exotel AgentStream) + KYC & provision a virtual DID.",
+            "Internet WebRTC calling: Configure LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET from LiveKit Cloud.",
+            "Indian PSTN calling: Register Exotel AgentStream or Plivo + KYC/TRAI verification & provision a +91 DID.",
             "Obtain a streaming Indian-language speech API key (e.g., Sarvam AI Saarika STT + Bulbul TTS).",
-            "Deploy over HTTPS/WSS and verify a real end-to-end PSTN phone call before advertising LIVE.",
         ],
         "honest_disclosure": (
             "Telephony & speech credentials are present; execute a live PSTN carrier verification call before advertising LIVE status."
             if svc_status == "CONFIGURED_REQUIRES_PSTN_VERIFICATION"
-            else "Real PSTN calling is EXTERNALLY BLOCKED until authorized Exotel telephony & Sarvam AI keys are configured. No fake phone number is displayed."
+            else (
+                "LiveKit WebRTC internet voice calling is configured; ordinary PSTN phone dialing awaits Exotel/Plivo carrier activation."
+                if has_livekit
+                else "Real PSTN calling awaits Exotel/Plivo KYC & activation; LiveKit WebRTC internet calling awaits LiveKit Cloud credentials."
+            )
         ),
     }
 
