@@ -23,11 +23,14 @@ from livekit_service import (
     verify_session_control_token,
 )
 from telephony_adapter import (
+    build_livekit_sip_bridge_spec,
     build_plivo_stream_xml,
+    build_twilio_stream_twiml,
     evaluate_indian_pstn_providers,
     normalize_inbound_telephony_payload,
     verify_plivo_signature_v2,
     verify_plivo_signature_v3,
+    verify_twilio_signature,
 )
 from insuracall import (
     SPOKEN_GREETINGS,
@@ -349,6 +352,74 @@ def build_insuracall_router(database, orchestrator, settings, user_from_token, b
         ws_url = f"{base_ws}/{sid}?ws_token={ws_tok}"
         xml_body = build_plivo_stream_xml(ws_url, bidirectional=True)
         return Response(content=xml_body, media_type="application/xml")
+
+    @router.post("/api/insuracall/twilio/inbound")
+    async def twilio_inbound_telephony_webhook(
+        request: Request,
+        x_twilio_signature: str = Header(default="", alias="X-Twilio-Signature"),
+    ):
+        """Twilio Programmable Voice TwiML webhook routing inbound phone calls into InsuraCall WebSocket."""
+        raw = await request.body()
+        from urllib.parse import parse_qs
+
+        params = {k: v[0] for k, v in parse_qs(raw.decode("utf-8", errors="ignore")).items() if v}
+        if not verify_twilio_signature(str(request.url), params, x_twilio_signature, settings.telephony_api_secret, mode=settings.mode):
+            raise HTTPException(401, "Unauthorized or missing Twilio signature")
+        norm = normalize_inbound_telephony_payload(raw, provider="twilio")
+        nonce_key = f"twilio:{x_twilio_signature}:{norm['call_sid']}"
+        if x_twilio_signature and not check_and_record_webhook_nonce(database, nonce_key):
+            raise HTTPException(409, "Duplicate Twilio webhook delivery rejected")
+
+        sid = str(uuid.uuid4())
+        ts = now_iso()
+        exp_ts = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
+        caller_from = norm["caller_from"]
+        p_hash = hash_phone(caller_from) if len("".join(c for c in caller_from if c.isdigit())) >= 10 else ""
+        with database.connect() as con:
+            con.execute(
+                """
+                INSERT INTO insuracall_sessions(
+                    id, provider_call_sid, provider_name, caller_phone_hash, is_guest, auth_verified,
+                    language, status, started_at, expires_at, consent_transcript, consent_recording, is_local_pipeline_test
+                ) VALUES (?,?,?,?,1,0,'hi','RINGING',?,?,0,0,0)
+                """,
+                (sid, norm["call_sid"] or str(uuid.uuid4()), "TWILIO", p_hash, ts, exp_ts),
+            )
+        ws_tok = create_ws_audio_token(sid, settings.jwt_secret, user_id=None, ttl_minutes=30)
+        base_ws = (settings.public_audio_websocket_url or "").rstrip("/") or f"wss://{request.url.netloc}/api/insuracall/ws"
+        ws_url = f"{base_ws}/{sid}?ws_token={ws_tok}"
+        return Response(content=build_twilio_stream_twiml(ws_url), media_type="application/xml")
+
+    @router.post("/api/insuracall/sip/inbound")
+    async def livekit_sip_inbound_webhook(
+        request: Request,
+        x_sip_signature: str = Header(default="", alias="X-SIP-Signature"),
+    ):
+        """Vobiz / LiveKit SIP Inbound call-event webhook with fail-closed HMAC check in PRODUCTION."""
+        raw = await request.body()
+        if not verify_telephony_webhook_signature(raw, x_sip_signature, settings.telephony_api_secret, mode=settings.mode):
+            raise HTTPException(401, "Unauthorized or missing SIP webhook signature")
+        norm = normalize_inbound_telephony_payload(raw, provider="vobiz")
+        sid = str(uuid.uuid4())
+        ts = now_iso()
+        exp_ts = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
+        caller_from = norm["caller_from"]
+        p_hash = hash_phone(caller_from) if len("".join(c for c in caller_from if c.isdigit())) >= 10 else ""
+        with database.connect() as con:
+            con.execute(
+                """
+                INSERT INTO insuracall_sessions(
+                    id, provider_call_sid, provider_name, caller_phone_hash, is_guest, auth_verified,
+                    language, status, started_at, expires_at, consent_transcript, consent_recording, is_local_pipeline_test
+                ) VALUES (?,?,?,?,1,0,'hi','SIP_CONNECTED',?,?,0,0,0)
+                """,
+                (sid, norm["call_sid"] or str(uuid.uuid4()), norm["provider"].upper(), p_hash, ts, exp_ts),
+            )
+        return {
+            "session_id": sid,
+            "provider": norm["provider"],
+            "sip_bridge": build_livekit_sip_bridge_spec(settings),
+        }
 
     @router.get("/api/insuracall/telephony/providers")
     def telephony_providers_evaluation():

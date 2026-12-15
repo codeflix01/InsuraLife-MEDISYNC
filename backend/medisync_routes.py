@@ -838,17 +838,24 @@ def build_medisync_router(database, orchestrator, user_from_token) -> APIRouter:
         brw_key = getattr(s, "google_maps_browser_api_key", "")
         places_on = bool(getattr(s, "google_maps_places_enabled", True))
         daily_lim = int(getattr(s, "google_maps_daily_quota_limit", 500))
+        osm_on = bool(getattr(s, "osm_fallback_enabled", True))
         return {
             "server_api_configured": bool(srv_key),
             "js_api_configured": bool(brw_key),
             "js_api_key": brw_key if brw_key else None,
             "places_enabled": places_on,
+            "osm_fallback_enabled": osm_on,
+            "active_map_provider": "GOOGLE_MAPS" if srv_key else ("OPENSTREETMAP" if osm_on else "EXTERNAL_LINK_ONLY"),
             "categories": [{"id": k, "label": v["label"]} for k, v in FACILITY_CATEGORIES.items()],
             "quota": get_quota_snapshot(daily_lim),
             "integration_note": (
                 "Google Maps Platform server key configured."
                 if srv_key
-                else "GOOGLE_MAPS_SERVER_API_KEY not configured; external Google Maps search links are available as fallback with zero synthetic facilities."
+                else (
+                    "Using OpenStreetMap (Nominatim + Overpass + OSRM) live fallback while Google Maps billing/keys await activation."
+                    if osm_on
+                    else "GOOGLE_MAPS_SERVER_API_KEY not configured; external Google Maps search links are available as fallback with zero synthetic facilities."
+                )
             ),
         }
 
@@ -858,6 +865,13 @@ def build_medisync_router(database, orchestrator, user_from_token) -> APIRouter:
         srv_key = getattr(s, "google_maps_server_api_key", "")
         places_on = bool(getattr(s, "google_maps_places_enabled", True))
         daily_lim = int(getattr(s, "google_maps_daily_quota_limit", 500))
+        osm_on = bool(getattr(s, "osm_fallback_enabled", True))
+        osm_cfg = {
+            "nominatim_url": getattr(s, "osm_nominatim_url", "https://nominatim.openstreetmap.org"),
+            "overpass_url": getattr(s, "osm_overpass_url", "https://overpass-api.de/api/interpreter"),
+            "osrm_url": getattr(s, "osm_osrm_url", "https://router.project-osrm.org"),
+            "user_agent": getattr(s, "osm_user_agent", "InsuraLife-MEDISYNC/1.0"),
+        }
         use_lat = body.lat if body.consent_location else None
         use_lng = body.lng if body.consent_location else None
         res = discover_healthcare_facilities(
@@ -872,6 +886,8 @@ def build_medisync_router(database, orchestrator, user_from_token) -> APIRouter:
             include_routes=body.include_routes,
             daily_limit=daily_lim,
             places_enabled=places_on,
+            enable_osm_fallback=osm_on,
+            osm_config=osm_cfg,
         )
         with database.connect() as con:
             database.append_audit(
@@ -1184,6 +1200,13 @@ def build_medisync_router(database, orchestrator, user_from_token) -> APIRouter:
             max_results=4,
             daily_limit=int(getattr(s, "google_maps_daily_quota_limit", 500)),
             places_enabled=bool(getattr(s, "google_maps_places_enabled", True)),
+            enable_osm_fallback=bool(getattr(s, "osm_fallback_enabled", True)),
+            osm_config={
+                "nominatim_url": getattr(s, "osm_nominatim_url", "https://nominatim.openstreetmap.org"),
+                "overpass_url": getattr(s, "osm_overpass_url", "https://overpass-api.de/api/interpreter"),
+                "osrm_url": getattr(s, "osm_osrm_url", "https://router.project-osrm.org"),
+                "user_agent": getattr(s, "osm_user_agent", "InsuraLife-MEDISYNC/1.0"),
+            },
         )
         sid = str(uuid.uuid4())
         ts = now_iso()

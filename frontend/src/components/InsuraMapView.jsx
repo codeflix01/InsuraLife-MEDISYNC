@@ -43,6 +43,7 @@ export default function InsuraMapView({ token, setNotice, onSelectForAppointment
   const [result, setResult] = useState(null);
   const [saved, setSaved] = useState([]);
   const [expandedPlace, setExpandedPlace] = useState(null);
+  const [focusedFacility, setFocusedFacility] = useState(null);
   const [errorMsg, setErrorMsg] = useState('');
   const mapContainerRef = useRef(null);
   const mapInstanceRef = useRef(null);
@@ -156,6 +157,7 @@ export default function InsuraMapView({ token, setNotice, onSelectForAppointment
       };
       const res = await request('/api/insuramap/discover', { method: 'POST', body: JSON.stringify(payload) }, token);
       setResult(res);
+      setFocusedFacility((res.facilities && res.facilities[0]) || null);
       setConfig((prev) => (prev ? { ...prev, quota: res.quota || prev.quota } : prev));
     } catch (e) {
       setErrorMsg(e.message || 'Unable to query healthcare discovery right now.');
@@ -214,20 +216,29 @@ export default function InsuraMapView({ token, setNotice, onSelectForAppointment
     )}`;
 
   const facilities = result?.facilities || [];
+  const mapTarget = focusedFacility || facilities[0] || result?.resolved_location || null;
+  const osmEmbedUrl =
+    mapTarget?.lat != null && mapTarget?.lng != null
+      ? `https://www.openstreetmap.org/export/embed.html?bbox=${(mapTarget.lng - 0.03).toFixed(5)}%2C${(mapTarget.lat - 0.025).toFixed(5)}%2C${(mapTarget.lng + 0.03).toFixed(5)}%2C${(mapTarget.lat + 0.025).toFixed(5)}&layer=mapnik&marker=${mapTarget.lat.toFixed(5)}%2C${mapTarget.lng.toFixed(5)}`
+      : null;
 
   return (
     <div className="stack-lg">
       <div className="panel" style={{ borderColor: '#C5DCDC', background: 'linear-gradient(135deg,#ffffff 0%,#f5f8f9 100%)' }}>
         <div className="panelhead" style={{ flexWrap: 'wrap', gap: 10 }}>
           <div>
-            <h3 style={{ margin: 0, color: '#246563' }}>InsuraMap — Live Google Maps Healthcare Discovery</h3>
+            <h3 style={{ margin: 0, color: '#246563' }}>InsuraMap — Live Healthcare Facility Discovery</h3>
             <p className="small muted" style={{ marginTop: 4 }}>
-              Discover genuine nearby Government hospitals, PHCs, CHCs, maternity, pediatric, diagnostic labs &amp; pharmacies via Google Places, Geocoding &amp; Routes APIs.
+              Discover genuine nearby Government hospitals, PHCs, CHCs, maternity, pediatric, diagnostic labs &amp; pharmacies via Google Maps Platform or OpenStreetMap (Nominatim, Overpass &amp; OSRM).
             </p>
           </div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-            <span className={`badge ${config?.server_api_configured ? 'good' : 'warn'}`}>
-              {config?.server_api_configured ? 'Live Google Maps API Configured' : 'API Key Unconfigured — External Fallback Ready'}
+            <span className={`badge ${config?.server_api_configured ? 'good' : config?.osm_fallback_enabled ? 'info' : 'warn'}`}>
+              {config?.server_api_configured
+                ? 'Live Google Maps API Configured'
+                : config?.osm_fallback_enabled
+                ? 'OpenStreetMap Live Discovery Ready'
+                : 'API Key Unconfigured — External Fallback Ready'}
             </span>
             {config?.quota && (
               <span className="badge info">Quota: {config.quota.calls_used_today}/{config.quota.daily_limit}</span>
@@ -327,12 +338,43 @@ export default function InsuraMapView({ token, setNotice, onSelectForAppointment
         </div>
         {jsKey ? (
           <div ref={mapContainerRef} style={{ width: '100%', height: 280, borderRadius: 12, marginTop: 10, border: '1px solid #DCE7E8' }} />
+        ) : osmEmbedUrl ? (
+          <div style={{ marginTop: 10 }}>
+            {facilities.length > 0 && (
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 }}>
+                {facilities.slice(0, 5).map((f, idx) => (
+                  <button
+                    key={f.place_id || f.name}
+                    type="button"
+                    className="btn secondary"
+                    style={{
+                      padding: '4px 10px',
+                      fontSize: 12,
+                      background: (mapTarget?.place_id && mapTarget.place_id === f.place_id) ? '#246563' : '#FFFFFF',
+                      color: (mapTarget?.place_id && mapTarget.place_id === f.place_id) ? '#FFFFFF' : '#20292D',
+                    }}
+                    onClick={() => setFocusedFacility(f)}
+                  >
+                    {idx + 1}. {f.name.slice(0, 28)}{f.distance_km != null ? ` (${f.distance_km} km)` : ''}
+                  </button>
+                ))}
+              </div>
+            )}
+            <iframe
+              title="OpenStreetMap Healthcare Discovery"
+              src={osmEmbedUrl}
+              style={{ width: '100%', height: 280, borderRadius: 12, border: '1px solid #DCE7E8' }}
+              loading="lazy"
+            />
+            <div className="small muted" style={{ marginTop: 6 }}>
+              Live map data: {result?.attribution || '© OpenStreetMap contributors (ODbL)'}
+            </div>
+          </div>
         ) : (
           <div className="empty" style={{ padding: 18, marginTop: 10 }}>
             <MapPin size={22} style={{ color: '#478F8E' }} />
             <p className="small muted" style={{ margin: '6px 0 0' }}>
-              Google Maps JavaScript widget requires <code>VITE_GOOGLE_MAPS_JS_API_KEY</code> (HTTP-referrer restricted browser key).{' '}
-              <b>Open in Google Maps</b> above works immediately without API credentials.
+              Search by village, PIN code, or share GPS above to display live OpenStreetMap pins directly inside the app (Google Maps JS widget activates once <code>VITE_GOOGLE_MAPS_JS_API_KEY</code> is added).
             </p>
           </div>
         )}
@@ -376,7 +418,7 @@ export default function InsuraMapView({ token, setNotice, onSelectForAppointment
                         {f.distance_km != null && (
                           <span className="badge">
                             {f.distance_km} km
-                            {f.travel_duration_min != null ? ` · ~${f.travel_duration_min} min (${f.distance_source === 'GOOGLE_ROUTES_API' ? 'Google Routes' : 'Est.'})` : ''}
+                            {f.travel_duration_min != null ? ` · ~${f.travel_duration_min} min (${f.distance_source === 'GOOGLE_ROUTES_API' ? 'Google Routes' : f.distance_source === 'OSRM_DRIVING_ROUTE' ? 'OSM Route' : 'Est.'})` : ''}
                           </span>
                         )}
                         {f.google_maps_rating != null && (

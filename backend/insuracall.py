@@ -755,7 +755,10 @@ def process_insuracall_turn(
     def _specialist_agent_step():
         flags = state_out["red_flags"]
         if flags:
-            state_out["reply_text"] = EMERGENCY_PHONE_GUIDANCE.get(lang, EMERGENCY_PHONE_GUIDANCE["en"])
+            base_em = EMERGENCY_PHONE_GUIDANCE.get(lang, EMERGENCY_PHONE_GUIDANCE["en"])
+            if any(f.get("code") == "SELF_HARM_CRISIS" for f in flags):
+                base_em = f"{base_em} Tele-MANAS mental health crisis helpline (24x7 toll-free): 14416."
+            state_out["reply_text"] = base_em
             state_out["intent"] = "EMERGENCY_RED_FLAG_ESCALATION"
             return {"routed": "emergency_response_agent", "emergency": True}
 
@@ -816,6 +819,13 @@ def process_insuracall_turn(
                     max_results=3,
                     daily_limit=int(getattr(s_cfg, "google_maps_daily_quota_limit", 500)),
                     places_enabled=bool(getattr(s_cfg, "google_maps_places_enabled", True)),
+                    enable_osm_fallback=bool(getattr(s_cfg, "osm_fallback_enabled", True)),
+                    osm_config={
+                        "nominatim_url": getattr(s_cfg, "osm_nominatim_url", "https://nominatim.openstreetmap.org"),
+                        "overpass_url": getattr(s_cfg, "osm_overpass_url", "https://overpass-api.de/api/interpreter"),
+                        "osrm_url": getattr(s_cfg, "osm_osrm_url", "https://router.project-osrm.org"),
+                        "user_agent": getattr(s_cfg, "osm_user_agent", "InsuraLife-MEDISYNC/1.0"),
+                    },
                 )
                 if im_res.get("facilities"):
                     top_f = im_res["facilities"][0]

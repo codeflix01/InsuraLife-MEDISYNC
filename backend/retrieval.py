@@ -1310,7 +1310,7 @@ def answer(
             em_msg = {
                 "en": f"⚠️ URGENT WARNING SIGNS DETECTED ({flag_labels}). Please call 108 or 112 immediately or go to the nearest emergency hospital. Do not wait.",
                 "hi": f"⚠️ गंभीर आपातकालीन संकेत ({flag_labels})। कृपया तुरंत 108 या 112 पर कॉल करें या निकटतम आपातकालीन अस्पताल जाएं।",
-                "mr": f"⚠️ तात्काळ आपत्कालीन लक्षणे ({flag_labels}). कृपया लगेच १०८ किंवा ११२ वर कॉल करा किंवा जवळच्या रुग्णालयात जा.",
+                "mr": f"⚠️ तात्काळ आपत्कालीन लक्षणे ({flag_labels}). कृपया लगेच 108 किंवा 112 वर कॉल करा किंवा जवळच्या रुग्णालयात जा.",
                 "ta": f"⚠️ அவசர எச்சரிக்கை அறிகுறிகள் ({flag_labels}). உடனடியாக 108 அல்லது 112 ஐ அழைக்கவும்.",
                 "te": f"⚠️ అత్యవసర హెచ్చరిక ({flag_labels}). వెంటనే 108 లేదా 112 కి కాల్ చేయండి.",
                 "kn": f"⚠️ ತುರ್ತು ಎಚ್ಚರಿಕೆ ({flag_labels}). ತಕ್ಷಣ 108 ಅಥವಾ 112 ಗೆ ಕರೆ ಮಾಡಿ.",
@@ -1334,12 +1334,16 @@ def answer(
                 "ai_mode": "DETERMINISTIC_SAFETY_GUARDRAIL",
                 "ai_degraded": False,
             }
-        _is_personal_symptom = not re.search(
-            r"\b(what is|what causes|why does|why is|how does|how is|explain|side effect|dosage|tablet|medicine|prescription|x-?ray|mri|ct scan|ultrasound|vaccine)\b",
-            q_clean.lower(),
-        ) or bool(re.search(r"\b(i have|i am having|my |suffering|since \d+|मुझे|मला)\b", q_clean.lower()))
+        _is_info_medical_q = bool(
+            re.search(
+                r"\b(what is|what causes|why does|why is|how does|how is|explain|side effect|dosage|tablet|medicine|prescription|x-?ray|mri|ct scan|ultrasound|vaccine|is it safe|can i give|should i|precautions?|aspirin|nsaid|ibuprofen|remedy)\b|कब दिखाना|कैसे|क्या करना|सुरक्षित देखभाल",
+                q_clean.lower(),
+            )
+        )
+        _is_personal_symptom = (not _is_info_medical_q) or bool(re.search(r"\b(i have|i am having|my |suffering|since \d+|मुझे|मला)\b", q_clean.lower()))
         if _is_personal_symptom and any(k in q_clean.lower() for k in ("fever", "cough", "headache", "stomach", "vomit", "dizzy", "pain", "बुखार", "खांसी", "दर्द", "ताप", "खोकला", "दुख", "காய்ச்சல்", "வலி", "இருமல்", "జ్వరం", "ಜ್ವರ", "പനി", "તાવ", "জ্বর", "ਬੁਖਾਰ", "ଜ୍ୱର")):
             tri = assess_symptoms(symptoms=[q_clean[:100]], free_text=q_clean, language=lang)
+            tri_sources = retrieve(q_clean, k=2)
             lbls = {
                 "en": ("Recommended Care", "Next Step"),
                 "hi": ("सुझाई गई देखभाल", "अगला कदम"),
@@ -1358,7 +1362,7 @@ def answer(
                 "answer": format_for_voice(triage_ans, lang=lang) if voice_mode else triage_ans,
                 "more_details": tri["disclaimer"],
                 "language": lang,
-                "sources": [],
+                "sources": tri_sources,
                 "tool_calls": [{"tool": "health_assessment_agent", "urgency": tri["urgency_level"]}],
                 "proposed_action": None,
                 "navigation_action": nav_action or {"action_type": "navigate_view", "target_view": "assistant", "label": "Open Symptom Checker"},
@@ -1465,7 +1469,7 @@ def answer(
     )
     _positive_tool_facts = [
         f for f in case_facts
-        if not f.startswith(("Uploaded reports: None", "Offers & applications: None", "Claims: No ", "Appeals: No ", "Insurance: None"))
+        if not f.startswith(("Uploaded reports: None", "Offers & applications: None", "Claims: No ", "Appeals: No ", "Insurance: None", "Policy status: NO_POLICY"))
     ]
     if case_facts and (_has_account_records or _asks_personal_account or bool(_positive_tool_facts)):
         concise_answer, more_details, extra_sources = _compose_friendly_reply(

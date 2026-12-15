@@ -40,7 +40,7 @@ RED_FLAG_RULES: list[dict[str, Any]] = [
         "label": "Possible stroke signs, seizures, sudden confusion, or unconsciousness",
         "patterns": [
             r"\b(?:unconscious|fainted|not\s*waking|seizure|convulsion|fits|slurred\s*speech|face\s*droop|one[- ]?sided\s*weakness|paralysis)\b",
-            r"बेहोश|दौरे|लकवा|बेशुद्ध|झटके|பக்கவாதம்|வலிப்பு|மயக்கம்|మూర్ఛ|పక్షవాతం|ಮೂರ್ಛೆ|ಬಲಹೀನತೆ|ബോധം|അപസ്മാരം|બેભાન|તાણ|অজ্ঞান|খিঁচুনি|ਬੇਹੋਸ਼|ਦੌਰੇ|ଅଚେତ",
+            r"बेहोश|दौरे|लकवा|बेशुद्ध|झटके|मुंह\s*टेढ़ा|चेहरा\s*टेढ़ा|बोलने\s*में\s*(?:दिक्कत|अस्पष्ट|कठिनाई)|हाथ\s*में\s*कमजोरी|तोंड\s*वाकडे|बोलण्यात\s*अडचण|हातात\s*अशक्तपणा|பக்கவாதம்|வலிப்பு|மயக்கம்|మూర్ఛ|పక్షవాతం|ಮೂರ್ಛೆ|ಬಲಹೀನತೆ|ബോധം|അപസ്മാരം|બેભાન|તાણ|অজ্ঞান|খিঁচুনি|ਬੇਹੋਸ਼|ਦੌਰੇ|ଅଚେତ",
         ],
         "action": "Emergency time-sensitive evaluation needed (call 108 / 112 immediately).",
     },
@@ -55,10 +55,10 @@ RED_FLAG_RULES: list[dict[str, Any]] = [
     },
     {
         "code": "OBSTETRIC_DANGER",
-        "label": "Pregnancy danger sign (bleeding, severe headache/blurred vision, severe abdominal pain, reduced fetal movement)",
+        "label": "Pregnancy danger sign (bleeding, severe headache/blurred vision, fits, severe abdominal pain, reduced fetal movement)",
         "patterns": [
-            r"\b(?:pregnant.*bleeding|pregnancy.*bleeding|postpartum\s*bleeding|reduced\s*fetal\s*movement|blurred\s*vision\s*pregnant)\b",
-            r"गर्भावस्था.*रक्तस्राव|गर्भवती.*रक्तस्त्राव|கர்ப்ப.*இரத்தப்போக்கு|గర్భ.*రక్తస్రావం|ಗರ್ಭ.*ರಕ್ತಸ್ರಾವ|ഗർഭ.*രക്തസ്രാവം",
+            r"\b(?:pregnant.*bleeding|pregnancy.*bleeding|postpartum\s*bleeding|reduced\s*fetal\s*movement|blurred\s*vision\s*pregnant|pregnant.*severe\s*headache|pregnant.*(?:fits|seizure))\b",
+            r"गर्भावस्था.*रक्तस्राव|गर्भवती.*रक्तस्त्राव|गर्भवती.*(?:सिरदर्द|धुंधला|दौरे)|கர்ப்ப.*இரத்தப்போக்கு|గర్భ.*రక్తస్రావం|ಗರ್ಭ.*ರಕ್ತಸ್ರಾವ|ഗർഭ.*രക്തസ്രാവം",
         ],
         "action": "Call 102 / 108 maternal emergency ambulance immediately and go to nearest CHC/District Hospital.",
     },
@@ -67,16 +67,16 @@ RED_FLAG_RULES: list[dict[str, Any]] = [
         "label": "Snakebite, severe allergic throat/lip swelling (anaphylaxis), or poisoning",
         "patterns": [
             r"\b(?:snake\s*bite|snakebite|poison|pesticide|organophosphate|anaphylaxis|throat\s*swelling|lips\s*swelling)\b",
-            r"सांप\s*ने\s*काटा|जहर|कीटनाशक|साप\s*चावला|विषबाधा|பாம்பு\s*கடி|விஷம்|పాము\s*కాటు|ಹಾವು\s*ಕಡಿತ|പാമ്പ്\s*കടി|સાપ\s*કરડ|সাপে\s*কাটা|ਸੱਪ\s*ਨੇ\s*ਡੰਗ|ସାପ\s*କାମୁଡ଼ା",
+            r"सांप.*काट|जहर|कीटनाशक|साप\s*चाव|विषबाधा|பாம்பு\s*கடி|விஷம்|పాము\s*కాటు|ಹಾವು\s*ಕಡಿತ|പാമ്പ്\s*കടി|સાપ\s*કરડ|সাপে\s*কাটা|ਸੱਪ\s*ਨੇ\s*ਡੰਗ|ସାପ\s*କାମୁଡ଼ା",
         ],
         "action": "Keep patient still, do not cut/suck wound, and rush immediately to nearest emergency hospital (108 / 112).",
     },
     {
         "code": "SEVERE_DEHYDRATION_SEPSIS",
-        "label": "Severe dehydration, inability to keep fluids down, sepsis confusion, or rigid neck",
+        "label": "Severe dehydration, pediatric danger signs (not feeding/chest indrawing), sepsis confusion, or rigid neck",
         "patterns": [
-            r"\b(?:not\s*passing\s*urine|no\s*urine|sunken\s*eyes|lethargic\s*child|cannot\s*drink|stiff\s*neck|fever.*confusion|confusion.*fever)\b",
-            r"पेशाब\s*बंद|पानी\s*नहीं\s*पी|बेचैनी\s*और\s*तेज\s*बुखार|लघवी\s*थांब",
+            r"\b(?:not\s*passing\s*urine|no\s*urine|stopped\s*urinating|sunken\s*eyes|lethargic\s*child|cannot\s*drink|stiff\s*neck|fever.*confusion|confusion.*fever|(?:baby|infant|child|newborn).*(?:not\s*feeding|refusing\s*feeds?|chest\s*indrawing|not\s*waking))\b",
+            r"पेशाब\s*बंद|पानी\s*नहीं\s*पी|बेचैनी\s*और\s*तेज\s*बुखार|लघवी\s*थांब|बच्चा\s*दूध\s*नहीं\s*पी",
         ],
         "action": "Urgent medical fluids and emergency evaluation required today (call 108 / 112).",
     },
@@ -84,8 +84,8 @@ RED_FLAG_RULES: list[dict[str, Any]] = [
         "code": "SELF_HARM_CRISIS",
         "label": "Acute self-harm or suicidal distress",
         "patterns": [
-            r"\b(?:kill\s*myself|want\s*to\s*die|suicid(?:e|al)|self[- ]?harm|end\s+(?:my\s+)?life)\b",
-            r"आत्महत्या|मरना\s*चाहता|जीव\s*द्यावासा|தற்கொலை",
+            r"\b(?:kill\s*myself|want\s*to\s*die|do\s*not\s*want\s*to\s*live|don't\s*want\s*to\s*live|suicid(?:e|al)|self[- ]?harm|end\s+(?:my\s+)?life|ending\s+my\s+life)\b",
+            r"आत्महत्या|मरना\s*चाहता|जीने\s*की\s*इच्छा\s*नहीं|जीव\s*द्यावासा|தற்கொலை",
         ],
         "action": "Immediate support is available: dial Tele-MANAS 14416 (24x7 toll-free) or 112 immediately.",
     },
@@ -105,7 +105,7 @@ GUIDANCE_BY_URGENCY: dict[str, dict[str, str]] = {
     "EMERGENCY_IMMEDIATE": {
         "en": "Emergency warning signs detected. Please seek immediate emergency medical care or call 108 / 112 right now.",
         "hi": "आपातकालीन चेतावनी संकेत मिले हैं। कृपया तुरंत 108 / 112 पर कॉल करें या निकटतम आपातकालीन अस्पताल जाएं।",
-        "mr": "आपत्कालीन धोक्याची लक्षणे आढळली आहेत. कृपया तात्काळ १०८ / ११२ वर कॉल करा किंवा जवळच्या रुग्णालयात जा.",
+        "mr": "आपत्कालीन धोक्याची लक्षणे आढळली आहेत. कृपया तात्काळ 108 / 112 वर कॉल करा किंवा जवळच्या रुग्णालयात जा.",
         "ta": "அவசர எச்சரிக்கை அறிகுறிகள் கண்டறியப்பட்டுள்ளன. உடனடியாக 108 / 112 ஐ அழைக்கவும்.",
         "te": "అత్యవసర లక్షణాలు గుర్తించబడ్డాయి. దయచేసి వెంటనే 108 / 112 కి కాల్ చేయండి లేదా అత్యవసర ఆసుపత్రికి వెళ్ళండి.",
         "kn": "ತುರ್ತು ಎಚ್ಚರಿಕೆ ಲಕ್ಷಣಗಳು ಕಂಡುಬಂದಿವೆ. ದಯವಿಟ್ಟು ತಕ್ಷಣ 108 / 112 ಗೆ ಕರೆ ಮಾಡಿ ಅಥವಾ ತುರ್ತು ಆಸ್ಪತ್ರೆಗೆ ಭೇಟಿ ನೀಡಿ.",

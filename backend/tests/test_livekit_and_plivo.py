@@ -183,7 +183,7 @@ def test_provider_status_and_pstn_evaluation_honest():
     assert st["configured_phone_number"] == ""
     ev = evaluate_indian_pstn_providers(s)
     assert ev["internet_webrtc_decoupled"] is True
-    assert any(p["provider"] == "Plivo" for p in ev["evaluation"])
+    assert any("Plivo" in p["provider"] for p in ev["evaluation"])
 
 
 def test_cors_allows_livekit_call_control_header():

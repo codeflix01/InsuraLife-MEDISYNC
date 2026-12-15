@@ -67,6 +67,11 @@ class Settings:
     livekit_url: str = ""
     livekit_api_key: str = ""
     livekit_api_secret: str = ""
+    osm_fallback_enabled: bool = True
+    osm_nominatim_url: str = "https://nominatim.openstreetmap.org"
+    osm_overpass_url: str = "https://overpass-api.de/api/interpreter"
+    osm_osrm_url: str = "https://router.project-osrm.org"
+    osm_user_agent: str = "InsuraLife-MEDISYNC/1.0 (https://insuralife-medisync.vercel.app)"
 
 
 def load_settings() -> Settings:
@@ -155,4 +160,9 @@ def load_settings() -> Settings:
         livekit_url=os.environ.get("LIVEKIT_URL", "").strip(),
         livekit_api_key=os.environ.get("LIVEKIT_API_KEY", "").strip(),
         livekit_api_secret=os.environ.get("LIVEKIT_API_SECRET", "").strip(),
+        osm_fallback_enabled=os.environ.get("OSM_FALLBACK_ENABLED", "true").strip().lower() in {"1", "true", "yes"},
+        osm_nominatim_url=os.environ.get("OSM_NOMINATIM_URL", "https://nominatim.openstreetmap.org").strip().rstrip("/"),
+        osm_overpass_url=os.environ.get("OSM_OVERPASS_URL", "https://overpass-api.de/api/interpreter").strip(),
+        osm_osrm_url=os.environ.get("OSM_OSRM_URL", "https://router.project-osrm.org").strip().rstrip("/"),
+        osm_user_agent=os.environ.get("OSM_USER_AGENT", "InsuraLife-MEDISYNC/1.0 (https://insuralife-medisync.vercel.app)").strip(),
     )

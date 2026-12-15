@@ -227,9 +227,10 @@ def build_excellence_router(database, orchestrator, user_from_token) -> APIRoute
 
         s = getattr(database, "settings", None)
         im_key = getattr(s, "google_maps_server_api_key", "")
+        osm_on = bool(getattr(s, "osm_fallback_enabled", True))
         loc_q = body.location_query.strip() or f"{prof.get('city', '')} {st} {prof.get('pin_code', '')}".strip()
         im_res = {"facilities": [], "status": "UNCONFIGURED_API_KEY"}
-        if im_key and (loc_q or (body.lat is not None and body.lng is not None)):
+        if (im_key or osm_on) and (loc_q or (body.lat is not None and body.lng is not None)):
             im_res = discover_healthcare_facilities(
                 api_key=im_key,
                 lat=body.lat,
@@ -241,6 +242,13 @@ def build_excellence_router(database, orchestrator, user_from_token) -> APIRoute
                 max_results=4,
                 daily_limit=int(getattr(s, "google_maps_daily_quota_limit", 500)),
                 places_enabled=bool(getattr(s, "google_maps_places_enabled", True)),
+                enable_osm_fallback=osm_on,
+                osm_config={
+                    "nominatim_url": getattr(s, "osm_nominatim_url", "https://nominatim.openstreetmap.org"),
+                    "overpass_url": getattr(s, "osm_overpass_url", "https://overpass-api.de/api/interpreter"),
+                    "osrm_url": getattr(s, "osm_osrm_url", "https://router.project-osrm.org"),
+                    "user_agent": getattr(s, "osm_user_agent", "InsuraLife-MEDISYNC/1.0"),
+                },
             )
         res = simulate_caretwin_pathways(
             estimated_treatment_cost=body.estimated_treatment_cost,
