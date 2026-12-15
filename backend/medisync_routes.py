@@ -9,6 +9,7 @@ import secrets
 import uuid
 from typing import Any
 
+from pathlib import Path
 import qrcode
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import Response
@@ -17,7 +18,7 @@ from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import getSampleStyleSheet
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer
 
-from db import now_iso
+from db import check_password, now_iso
 from gov_schemes import assess_government_schemes
 from healthcare_directory import VERIFIED_EMERGENCY_NUMBERS, search_facilities
 from insuramap import (
@@ -39,6 +40,11 @@ class EmergencySosBody(BaseModel):
     location_lat: float | None = None
     location_lng: float | None = None
     location_consent: bool = False
+
+
+class DeleteAccountBody(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+    confirm_text: str = Field(min_length=1, max_length=32)
 
 
 class InsuraMapDiscoverBody(BaseModel):
@@ -199,6 +205,11 @@ class EmergencySosBody(BaseModel):
     location_lat: float | None = None
     location_lng: float | None = None
     location_consent: bool = False
+
+
+class DeleteAccountBody(BaseModel):
+    password: str = Field(min_length=1, max_length=200)
+    confirm_text: str = Field(min_length=1, max_length=32)
 
 
 class ActionPlanGenerateBody(BaseModel):
@@ -1354,6 +1365,90 @@ def build_medisync_router(database, orchestrator, user_from_token) -> APIRouter:
                 con.execute(f"DELETE FROM {tbl} WHERE user_id=?", (uid,))
             database.append_audit(con, uid, "USER_HEALTH_DATA_DELETED", {"scope": "self_service"})
         return {"ok": True, "notice": "Personal health records, timelines, share tokens, and uploaded metadata cleared."}
+
+    @router.post("/api/auth/delete-account")
+    def delete_account_permanently(body: DeleteAccountBody, user: dict = Depends(user_from_token)):
+        """Permanent self-service account & PHI deletion after password reauthentication."""
+        if user.get("is_demo"):
+            raise HTTPException(403, "Built-in demo showcase accounts cannot be deleted.")
+        if body.confirm_text.strip().upper() != "DELETE":
+            raise HTTPException(400, "Type DELETE to confirm permanent account removal.")
+        if not check_password(body.password, user.get("passhash", "")):
+            raise HTTPException(401, "Incorrect password. Reauthentication failed.")
+
+        uid = int(user["id"])
+        files_root = Path(getattr(database.settings, "files_dir", Path("."))).resolve()
+        paths_to_remove: list[Path] = []
+        with database.connect() as con:
+            doc_rows = con.execute("SELECT filepath FROM documents WHERE user_id=?", (uid,)).fetchall()
+            for r in doc_rows:
+                raw_fp = str(r["filepath"] or "").strip()
+                if raw_fp:
+                    try:
+                        p = Path(raw_fp).resolve()
+                        if p == files_root or files_root in p.parents:
+                            paths_to_remove.append(p)
+                    except Exception:
+                        pass
+
+            # Delete child records in FK dependency order
+            con.execute(
+                "DELETE FROM insuracall_turns WHERE session_id IN (SELECT id FROM insuracall_sessions WHERE user_id=?)",
+                (uid,),
+            )
+            con.execute(
+                "DELETE FROM workflow_steps WHERE run_id IN (SELECT id FROM workflow_runs WHERE user_id=?)",
+                (uid,),
+            )
+            con.execute(
+                "DELETE FROM support_messages WHERE ticket_id IN (SELECT id FROM support WHERE user_id=?)",
+                (uid,),
+            )
+            user_id_tables = [
+                "saved_facilities", "phone_otp_challenges", "user_preferences", "insuracall_sessions",
+                "caller_phone_pins", "caretwin_simulations", "product_feedback", "careloop_events",
+                "voiceback_checks", "consent_records", "healthcare_action_plans", "emergency_sos_logs",
+                "appointments", "medical_expenses", "family_care_profiles", "passport_share_tokens",
+                "medical_timeline_events", "health_passport_profiles", "symptom_assessments",
+                "customer_imported_policies", "saved_plan_comparisons", "user_memory_facts",
+                "voice_call_sessions", "claim_packets", "finance_scenarios", "provisional_assessments",
+                "authorized_dependents", "extracted_policies", "background_jobs", "workflow_runs",
+                "policy_link_requests", "extracted_field_corrections", "customer_profiles",
+                "password_reset_requests", "idempotency_keys", "agent_traces", "support_messages",
+                "chat_messages", "chat_conversations", "notifications", "evidence_reviews", "appeals",
+                "customer_decisions", "offers", "insurance_applications", "policies",
+                "documents", "risks", "decisions", "claims", "support",
+                "underwriting_reviews", "asha_visits", "asha_households", "referrals",
+            ]
+            for tbl in user_id_tables:
+                cols = database._column_names(con, tbl)
+                for col in ("user_id", "sender_user_id", "reviewer_user_id", "asha_user_id", "created_by_user_id", "patient_user_id"):
+                    if col in cols:
+                        con.execute(f"DELETE FROM {tbl} WHERE {col}=?", (uid,))
+            con.execute("DELETE FROM users WHERE id=?", (uid,))
+
+            # Retain non-PII anonymized compliance audit entry (preserves SHA-256 chain integrity)
+            anon_hash = hashlib.sha256(f"{uid}:{user.get('username', '')}".encode("utf-8")).hexdigest()[:16]
+            database.append_audit(
+                con,
+                0,
+                "ACCOUNT_DELETED_COMPLIANCE",
+                {
+                    "deleted_account_ref": anon_hash,
+                    "retention_policy": "DPDP_ERASURE_WITH_ANONYMIZED_AUDIT_HASH",
+                },
+            )
+
+        for p in paths_to_remove:
+            try:
+                p.unlink(missing_ok=True)
+            except Exception:
+                pass
+        return {
+            "ok": True,
+            "account_deleted": True,
+            "notice": "Account, uploaded documents, medical history, and tokens permanently deleted. An anonymized compliance audit hash is retained.",
+        }
 
     # --- 14. Persistent Preferences, Accessibility, Legal Disclosures & Onboarding ---
     @router.get("/api/auth/preferences")

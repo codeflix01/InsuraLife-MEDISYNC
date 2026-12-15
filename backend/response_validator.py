@@ -6,11 +6,14 @@ Never relies on unchecked LLM output for diagnoses, medication dosages, or emerg
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
+import threading
 import time
 from typing import Any
+import urllib.error
 import urllib.request
 
 from knowledge_registry import KNOWLEDGE_SOURCE_REGISTRY, fetch_live_authorized_health_update
@@ -74,18 +77,77 @@ def detect_configured_llm_provider() -> dict[str, Any]:
     return {"configured": False, "provider": "NONE_UNCONFIGURED", "model": "hybrid_rag_deterministic_fallback", "endpoint": ""}
 
 
+_LLM_LOCK = threading.Lock()
+_LLM_HEALTH: dict[str, Any] = {
+    "requests_total": 0,
+    "live_successes": 0,
+    "cached_hits": 0,
+    "rate_limit_429s": 0,
+    "error_count": 0,
+    "fallback_count": 0,
+    "cooldown_until": 0.0,
+    "last_error": "",
+    "last_success_at": 0.0,
+}
+_LLM_RESPONSE_CACHE: dict[str, tuple[float, str, str, str]] = {}
+_LLM_CACHE_TTL_SEC = 300.0
+_LLM_CACHE_MAX = 96
+
+
+def get_llm_availability_summary() -> dict[str, Any]:
+    """Return safe, non-secret LLM quota, cooldown, cache, and availability telemetry."""
+    prov = detect_configured_llm_provider()
+    now_m = time.monotonic()
+    with _LLM_LOCK:
+        cd_rem = max(0, round(_LLM_HEALTH["cooldown_until"] - now_m))
+        return {
+            "configured": prov["configured"],
+            "provider": prov["provider"],
+            "model": prov["model"],
+            "in_cooldown": cd_rem > 0,
+            "cooldown_remaining_sec": cd_rem,
+            "requests_total": _LLM_HEALTH["requests_total"],
+            "live_successes": _LLM_HEALTH["live_successes"],
+            "cached_hits": _LLM_HEALTH["cached_hits"],
+            "rate_limit_429s": _LLM_HEALTH["rate_limit_429s"],
+            "fallback_count": _LLM_HEALTH["fallback_count"],
+            "last_error": _LLM_HEALTH["last_error"],
+        }
+
+
 def invoke_configured_llm(
     *,
     system_prompt: str,
     user_prompt: str,
     conversation_history: list[dict] | None = None,
 ) -> tuple[str | None, str, str, bool]:
-    """Call configured LLM provider with bounded timeout & history; returns (text, method, model, is_live_llm)."""
+    """Call configured LLM with response caching, 429 cooldown, bounded backoff, and safe fallback."""
     prov = detect_configured_llm_provider()
     if not prov["configured"]:
+        with _LLM_LOCK:
+            _LLM_HEALTH["fallback_count"] += 1
         return None, "degraded_deterministic_rag", "hybrid_medical_rag", False
 
-    try:
+    # Short-TTL cache for identical standalone reference prompts (reduces unnecessary RPM quota usage)
+    use_cache = not bool(conversation_history)
+    cache_key = ""
+    if use_cache:
+        cache_key = hashlib.sha256(f"{prov['provider']}|{prov['model']}|{user_prompt}".encode("utf-8")).hexdigest()[:32]
+        with _LLM_LOCK:
+            hit = _LLM_RESPONSE_CACHE.get(cache_key)
+            if hit and (time.monotonic() - hit[0]) <= _LLM_CACHE_TTL_SEC:
+                _LLM_HEALTH["cached_hits"] += 1
+                return hit[1], f"{hit[2]}_cached", hit[3], True
+
+    # Fail fast during rate-limit cooldown so repeated calls stay responsive without billing escalation
+    with _LLM_LOCK:
+        in_cooldown = time.monotonic() < _LLM_HEALTH["cooldown_until"]
+        if in_cooldown:
+            _LLM_HEALTH["fallback_count"] += 1
+    if in_cooldown:
+        return None, "degraded_deterministic_rag", "hybrid_medical_rag", False
+
+    def _single_attempt() -> tuple[str | None, str, str, bool]:
         if prov["provider"] == "openai_compatible":
             msgs = [{"role": "system", "content": system_prompt}]
             for h in (conversation_history or [])[-6:]:
@@ -134,7 +196,6 @@ def invoke_configured_llm(
             _fail_ts = getattr(invoke_configured_llm, "_ollama_failed_at", 0.0)
             if _fail_ts > 0.0 and (time.monotonic() - _fail_ts) <= 60.0:
                 return None, "degraded_deterministic_rag", "hybrid_medical_rag", False
-            # Fast reachability pre-check so unavailable/sandboxed Ollama fails cleanly in <=1s
             try:
                 with urllib.request.urlopen(urllib.request.Request(f"{prov['endpoint']}/api/tags"), timeout=1.0) as chk:
                     if chk.status != 200:
@@ -155,9 +216,48 @@ def invoke_configured_llm(
             if txt:
                 invoke_configured_llm._ollama_failed_at = 0.0  # type: ignore[attr-defined]
                 return txt, "ollama_local_grounded", prov["model"], True
-    except Exception:
-        pass
+        return None, "degraded_deterministic_rag", "hybrid_medical_rag", False
 
+    # Bounded exponential backoff (at most 1 short retry on transient 429/503)
+    with _LLM_LOCK:
+        _LLM_HEALTH["requests_total"] += 1
+
+    for attempt in range(2):
+        try:
+            txt, method, mdl, ok = _single_attempt()
+            if ok and txt:
+                with _LLM_LOCK:
+                    _LLM_HEALTH["live_successes"] += 1
+                    _LLM_HEALTH["last_success_at"] = time.time()
+                    _LLM_HEALTH["last_error"] = ""
+                    if use_cache and cache_key:
+                        if len(_LLM_RESPONSE_CACHE) >= _LLM_CACHE_MAX:
+                            _LLM_RESPONSE_CACHE.pop(next(iter(_LLM_RESPONSE_CACHE)))
+                        _LLM_RESPONSE_CACHE[cache_key] = (time.monotonic(), txt, method, mdl)
+                return txt, method, mdl, True
+            break
+        except urllib.error.HTTPError as he:
+            is_transient = he.code in {429, 500, 502, 503}
+            with _LLM_LOCK:
+                _LLM_HEALTH["error_count"] += 1
+                _LLM_HEALTH["last_error"] = f"HTTP_{he.code}"
+                if he.code == 429:
+                    _LLM_HEALTH["rate_limit_429s"] += 1
+            if is_transient and attempt == 0:
+                time.sleep(0.6)
+                continue
+            if he.code in {429, 503}:
+                with _LLM_LOCK:
+                    _LLM_HEALTH["cooldown_until"] = time.monotonic() + 45.0
+            break
+        except Exception as exc:
+            with _LLM_LOCK:
+                _LLM_HEALTH["error_count"] += 1
+                _LLM_HEALTH["last_error"] = type(exc).__name__
+            break
+
+    with _LLM_LOCK:
+        _LLM_HEALTH["fallback_count"] += 1
     return None, "degraded_deterministic_rag", "hybrid_medical_rag", False
 
 
@@ -325,6 +425,9 @@ def _expand_followup_and_regional_query(question: str, conversation_history: lis
         (("हीमोग्लोबिन", "खून", "रक्त", "एनीमिया", "अ‍ॅनिमिया", "இரத்த"), "hemoglobin cbc anemia platelets"),
         (("जांच", "टेस्ट", "अहवाल", "तपासणी", "பரிசோதனை"), "laboratory test diagnostics"),
         (("बुखार", "ताप", "खोकला", "खांसी", "காய்ச்சல்"), "fever cough infection"),
+        (("गर्भावस्था", "गर्भ", "प्रेगनेंसी", "प्रेग्नेंसी", "गरोदर", "கர்ப்ப"), "pregnancy maternal antenatal jssk suman nutrition"),
+        (("आयरन", "लोह", "फोलिक", "एनीमिया", "अ‍ॅनिमिया"), "iron folic acid ifa anemia hemoglobin nutrition"),
+        (("खान-पान", "खाने-पीने", "आहार", "पोषण", "diet", "खाना"), "nutrition diet balanced food vitamin"),
     )
     for terms, eng in glossary:
         if any(t in q for t in terms):

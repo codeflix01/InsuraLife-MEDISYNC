@@ -149,3 +149,39 @@ def test_cross_channel_chat_history_and_11_languages_endpoint():
         assert r2.status_code == 200, r2.text
         ans2 = r2.json()["answer"].lower()
         assert "not a doctor" in ans2 or "qualified clinician" in ans2 or "doctor" in ans2
+
+
+def test_maternal_hindi_nutrition_grounded_and_account_deletion_compliance():
+    from response_validator import get_llm_availability_summary
+
+    avail = get_llm_availability_summary()
+    assert "in_cooldown" in avail and "requests_total" in avail
+
+    with TestClient(main.app) as client:
+        uname, hdr = _reg_user(client, "delcheck")
+        # Hindi pregnancy iron/folic-acid nutrition must retrieve grounded maternal KB instead of abstaining
+        rm = client.post(
+            "/api/chat",
+            headers=hdr,
+            json={
+                "question": "गर्भावस्था में आयरन और फोलिक एसिड की गोली लेने का सही समय और खाने-पीने की सावधानियां क्या हैं?",
+                "language": "hi",
+            },
+        )
+        assert rm.status_code == 200, rm.text
+        md = rm.json()
+        assert md.get("evidence_sufficiency") != "INSUFFICIENT_ABSTAIN"
+        assert md.get("sources"), "Maternal pregnancy IFA nutrition query should cite verified MoHFW/WHO KB"
+
+        # Verify self-service account deletion rejects bad confirm / wrong password, then succeeds cleanly
+        bad_conf = client.post("/api/auth/delete-account", headers=hdr, json={"password": "StrongPass!2026", "confirm_text": "NO"})
+        assert bad_conf.status_code == 400
+        bad_pw = client.post("/api/auth/delete-account", headers=hdr, json={"password": "WrongPassword", "confirm_text": "DELETE"})
+        assert bad_pw.status_code == 401
+        ok_del = client.post("/api/auth/delete-account", headers=hdr, json={"password": "StrongPass!2026", "confirm_text": "DELETE"})
+        assert ok_del.status_code == 200 and ok_del.json()["account_deleted"] is True
+
+        # Confirm login fails cleanly and audit chain remains valid
+        relog = client.post("/api/login", json={"username": uname, "password": "StrongPass!2026"})
+        assert relog.status_code == 401
+        assert main.DATABASE.verify_audit_chain()["valid"] is True

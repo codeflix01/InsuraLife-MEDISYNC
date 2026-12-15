@@ -21,9 +21,11 @@ Core free UIP vaccines in India cover BCG, Hepatitis B, OPV/IPV, Pentavalent (DP
 Older adults face higher risks of hypertension, diabetes, cataract/vision loss, hearing impairment, osteoporosis/falls, and polypharmacy interactions. Regular blood pressure/sugar reviews, safe home lighting to prevent falls, and carrying a unified medication list (or Rural Health Passport) improve care safety.
 
 
-## Antenatal Iron-Folic Acid, Calcium & Gestational Diabetes Screening (MoHFW)
-- Pregnant women receive Iron-Folic Acid (IFA) tablets after the first trimester and calcium supplementation during antenatal visits at PHC/Sub-Centre/VHSND to prevent maternal anemia and pre-eclampsia.
-- Oral glucose tolerance screening (OGTT) at 24–28 weeks detects gestational diabetes mellitus early; seek immediate obstetric evaluation for headache, visual blurring, swelling, bleeding, or reduced fetal movement.
+## Antenatal Iron-Folic Acid, Calcium & Pregnancy Nutrition (WHO / MoHFW)
+- Pregnant women receive daily Iron-Folic Acid (IFA) tablets (commonly started after the first trimester alongside folic acid in early pregnancy) and calcium supplementation during antenatal visits at PHC/Sub-Centre/VHSND to prevent maternal anemia and pre-eclampsia.
+- **Timing & Absorption Guidance:** Take IFA tablets after meals or at night with water or vitamin-C-rich foods (such as lemon water, amla, orange, or guava) to improve iron absorption and reduce nausea. Do NOT take IFA tablets together with tea, coffee, milk, or calcium tablets—keep at least a 2-hour gap between calcium and iron supplements so calcium does not block iron absorption.
+- **Diet & Food Hygiene During Pregnancy:** Eat small, regular, well-cooked meals rich in iron, folate, calcium, and protein (dark green leafy vegetables like spinach/fenugreek, dals/pulses, eggs, milk/curd if tolerated, jaggery/roasted chana, clean washed fruits), drink safe boiled/filtered water, and avoid unpasteurized dairy, raw/undercooked meat, alcohol, and tobacco.
+- Oral glucose tolerance screening (OGTT) at 24–28 weeks detects gestational diabetes mellitus early; seek immediate obstetric evaluation for severe headache, visual blurring, facial/hand swelling, vaginal bleeding, or reduced fetal movement (call 102 or 108).
 
 ## Universal Immunization Programme (UIP) Core Vaccines (MoHFW)
 - Free UIP vaccines at public health centres cover BCG, OPV, Hepatitis B at birth; Pentavalent (DPT+HepB+Hib), Rotavirus, fIPV, PCV at 6/10/14 weeks; MR (Measles-Rubella) at 9–12 months and 16–24 months; and Td booster.

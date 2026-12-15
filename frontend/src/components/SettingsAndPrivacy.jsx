@@ -12,9 +12,14 @@ export default function SettingsAndPrivacy({
   setLargeText,
   setNotice,
   onDataCleared,
+  onAccountDeleted,
   setView,
 }) {
   const [confirmDel, setConfirmDel] = useState(false);
+  const [showAcctDel, setShowAcctDel] = useState(false);
+  const [delPassword, setDelPassword] = useState('');
+  const [delPhrase, setDelPhrase] = useState('');
+  const [delError, setDelError] = useState('');
   const [busy, setBusy] = useState(false);
   const [offlineVaultConsent, setOfflineVaultConsent] = useState(() => getOfflineConsent(identity?.id));
   const [prefs, setPrefs] = useState({
@@ -78,6 +83,28 @@ export default function SettingsAndPrivacy({
       setConfirmDel(false);
       setNotice(res.notice || 'Personal health records cleared.');
       if (onDataCleared) onDataCleared();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const deleteMyAccount = async (e) => {
+    e.preventDefault();
+    setDelError('');
+    setBusy(true);
+    try {
+      const res = await request(
+        '/api/auth/delete-account',
+        { method: 'POST', body: JSON.stringify({ password: delPassword, confirm_text: delPhrase }) },
+        token
+      );
+      if (res?.account_deleted) {
+        setShowAcctDel(false);
+        setNotice(res.notice || 'Account permanently deleted.');
+        if (onAccountDeleted) onAccountDeleted();
+      }
+    } catch (err) {
+      setDelError(err.message || 'Could not delete account.');
     } finally {
       setBusy(false);
     }
@@ -235,6 +262,34 @@ export default function SettingsAndPrivacy({
               </button>
             )}
           </div>
+          {!identity?.is_demo && (
+            <div style={{ marginTop: 14, paddingTop: 12, borderTop: '1px solid var(--border)' }}>
+              {!showAcctDel ? (
+                <button type="button" className="textbtn" style={{ color: '#B91C1C' }} onClick={() => setShowAcctDel(true)}>
+                  Permanently close &amp; delete my user account…
+                </button>
+              ) : (
+                <form className="subbox" style={{ background: '#FEF5F5', borderColor: '#F3CDCD' }} onSubmit={deleteMyAccount}>
+                  <p className="small muted" style={{ marginBottom: 8 }}>
+                    Permanent erasure deletes your login profile, uploaded documents, lab records, chats, and tokens. An anonymized audit checksum is retained for compliance.
+                  </p>
+                  <label style={{ marginTop: 0 }}>Confirm Password (Reauthentication Required)</label>
+                  <input type="password" value={delPassword} onChange={(e) => setDelPassword(e.target.value)} required placeholder="Enter current password" />
+                  <label>Type DELETE to confirm</label>
+                  <input value={delPhrase} onChange={(e) => setDelPhrase(e.target.value)} required placeholder="DELETE" />
+                  {delError && <p className="small" style={{ color: '#B91C1C', margin: '8px 0 0' }}>{delError}</p>}
+                  <div className="btn-row" style={{ marginTop: 10 }}>
+                    <button type="submit" className="btn" style={{ background: '#B91C1C', borderColor: '#B91C1C' }} disabled={busy}>
+                      Delete Account Permanently
+                    </button>
+                    <button type="button" className="btn secondary" onClick={() => { setShowAcctDel(false); setDelError(''); }}>
+                      Cancel
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
         </div>
       </div>
     </div>

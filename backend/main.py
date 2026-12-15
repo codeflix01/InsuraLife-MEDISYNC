@@ -563,6 +563,9 @@ def readiness():
     except Exception:
         checks["ocr_engine"] = False
     checks["ml_registry"] = bool(get_registry().get("available", False))
+    from response_validator import get_llm_availability_summary
+
+    llm_avail = get_llm_availability_summary()
     ready = checks["database"] and checks["upload_dir"]
     status_code = 200 if ready else 503
     return JSONResponse(
@@ -572,6 +575,8 @@ def readiness():
             "checks": checks,
             "telephony_configured": bool(SETTINGS.insuracall_phone_number and SETTINGS.telephony_api_key),
             "speech_configured": bool(SETTINGS.speech_api_key),
+            "llm_configured": bool(llm_avail["configured"]),
+            "llm_availability": llm_avail,
             "checked_at": now(),
         },
     )

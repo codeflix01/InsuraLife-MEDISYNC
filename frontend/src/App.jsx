@@ -2922,6 +2922,7 @@ export default function App() {
               setLargeText={setLargeText}
               setNotice={setNotice}
               onDataCleared={() => refresh()}
+              onAccountDeleted={logout}
               setView={setView}
             />
           )}
