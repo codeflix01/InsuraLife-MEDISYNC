@@ -831,13 +831,20 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
 
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {isLivePstn && (
-                <a
-                  href={`tel:${status.configured_phone_number}`}
-                  className="insuracall-primary-btn"
-                  style={{ background: '#F6A17C', color: '#1E282C', textDecoration: 'none' }}
-                >
-                  <Phone size={18} /> Call Phone Helpline ({status.configured_phone_number})
-                </a>
+                <>
+                  <a
+                    href={`tel:${status.configured_phone_number}`}
+                    className="insuracall-primary-btn"
+                    style={{ background: '#F6A17C', color: '#1E282C', textDecoration: 'none' }}
+                  >
+                    <Phone size={18} /> Call Phone Helpline ({status.configured_phone_number})
+                  </a>
+                  {status?.international_calling_disclosure && (
+                    <div className="subbox" style={{ background: '#FFF7ED', borderColor: '#FDBA74', textAlign: 'left', fontSize: 12.5, lineHeight: 1.45 }}>
+                      <b>International Call Notice (US +1 Helpline):</b> {status.international_calling_disclosure}
+                    </div>
+                  )}
+                </>
               )}
 
               <button type="button" className="insuracall-primary-btn" onClick={startVoiceCall}>
@@ -846,9 +853,11 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
             </div>
 
             <p className="small muted" style={{ marginTop: 12, marginBottom: 0 }}>
-              {status?.livekit_enabled
-                ? 'Starts an internet voice call after microphone permission. Not a substitute for emergency care — dial 112 in emergencies.'
-                : 'Starts online AI voice assistance after microphone permission. Ordinary PSTN phone dialing awaits telecom activation.'}
+              {isLivePstn
+                ? 'Choose free internet Call AI above whenever online, or tap Call Phone Helpline to dial via your phone network. In emergencies, dial 112.'
+                : status?.livekit_enabled
+                ? 'Starts a free internet voice call via LiveKit WebRTC after microphone permission. US (+1) telephone helpline activation awaits your LiveKit confirmation (ISD charges apply for callers in India). Dial 112 in emergencies.'
+                : 'Starts online AI voice assistance after microphone permission. Direct phone dialing awaits telecom activation.'}
             </p>
           </>
         ) : (

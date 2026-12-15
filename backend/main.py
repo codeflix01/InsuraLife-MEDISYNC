@@ -4104,3 +4104,36 @@ def sample_document(scenario: str, user: dict = Depends(user_from_token)):
 app.include_router(build_medisync_router(DATABASE, ORCHESTRATOR, user_from_token))
 app.include_router(build_excellence_router(DATABASE, ORCHESTRATOR, user_from_token))
 app.include_router(build_insuracall_router(DATABASE, ORCHESTRATOR, SETTINGS, user_from_token, build_dashboard))
+
+
+from contextlib import asynccontextmanager
+
+
+@asynccontextmanager
+async def _medisync_lifespan(_app: FastAPI):
+    """Ensure LiveKit SIP Dispatch Rule & AgentServer worker run for inbound phone calls in live deployment."""
+    import asyncio
+    from livekit_service import (
+        ensure_livekit_sip_dispatch_rule,
+        is_livekit_configured,
+        start_background_livekit_agent_worker,
+        stop_background_livekit_agent_worker,
+    )
+
+    if "PYTEST_CURRENT_TEST" not in os.environ and is_livekit_configured(SETTINGS):
+        asyncio.create_task(
+            start_background_livekit_agent_worker(
+                database=DATABASE,
+                orchestrator=ORCHESTRATOR,
+                settings=SETTINGS,
+                build_dashboard_fn=build_dashboard,
+            )
+        )
+        asyncio.create_task(ensure_livekit_sip_dispatch_rule(SETTINGS, create_if_missing=True))
+    try:
+        yield
+    finally:
+        await stop_background_livekit_agent_worker()
+
+
+app.router.lifespan_context = _medisync_lifespan

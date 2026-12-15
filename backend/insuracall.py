@@ -447,13 +447,20 @@ def get_insuracall_provider_status(settings: Settings) -> dict[str, Any]:
     """Return strictly honest LiveKit WebRTC, speech, & telephony status — never marks LIVE from credentials alone."""
     from telephony_adapter import evaluate_indian_pstn_providers
 
-    has_tel = bool(settings.telephony_provider and settings.insuracall_phone_number and (settings.telephony_api_key or settings.telephony_account_id) and settings.telephony_api_secret)
+    has_livekit = bool(settings.livekit_url and settings.livekit_api_key and settings.livekit_api_secret)
+    provider_clean = (settings.telephony_provider or "").strip().lower()
+    phone_clean = (settings.insuracall_phone_number or "").strip()
+    is_livekit_phone = provider_clean in {"livekit_phone", "livekit_sip"} and bool(phone_clean) and has_livekit
+    has_tel = is_livekit_phone or bool(
+        settings.telephony_provider and phone_clean and (settings.telephony_api_key or settings.telephony_account_id) and settings.telephony_api_secret
+    )
     has_speech = bool(settings.speech_provider and settings.speech_api_key)
     has_wss = bool(settings.public_audio_websocket_url and settings.public_audio_websocket_url.startswith("wss://"))
     has_webhook = bool(settings.public_webhook_url and settings.public_webhook_url.startswith("https://"))
-    has_livekit = bool(settings.livekit_url and settings.livekit_api_key and settings.livekit_api_secret)
 
-    if has_tel and has_speech and has_wss and has_webhook:
+    if is_livekit_phone and has_speech:
+        svc_status = "LIVEKIT_PHONE_NUMBER_READY_REQUIRES_INBOUND_TEST"
+    elif has_tel and has_speech and has_wss and has_webhook:
         svc_status = "CONFIGURED_REQUIRES_PSTN_VERIFICATION"
     elif has_livekit and has_speech:
         svc_status = "LIVEKIT_WEBRTC_READY_PSTN_PENDING"
@@ -469,21 +476,32 @@ def get_insuracall_provider_status(settings: Settings) -> dict[str, Any]:
         })
 
     pstn_eval = evaluate_indian_pstn_providers(settings)
+    is_us_intl = bool(phone_clean.startswith("+1")) or (not has_tel)
+    intl_disclosure = (
+        "Important for callers in India: Dialing a US (+1) telephone number incurs standard carrier international/ISD calling charges. "
+        "Use free internet Call AI (Voice Call) inside this app whenever online to avoid ISD charges."
+        if is_us_intl
+        else ""
+    )
 
     return {
         "service_name": "InsuraCall AI",
-        "tagline": "Healthcare Is One Call Away — Works via internet WebRTC or basic phone",
+        "tagline": "Healthcare Is One Call Away — Works via internet WebRTC or telephone helpline",
         "livekit_enabled": has_livekit,
         "livekit_url": settings.livekit_url if has_livekit else "",
+        "livekit_sip_agent_name": "medisync-sip-agent",
+        "livekit_project_telephony_url": "https://cloud.livekit.io/projects/p_j3hol1spj9y/telephony/phone-numbers",
         "internet_voice_transport": "LIVEKIT_WEBRTC" if has_livekit else "BROWSER_SPEECH_FALLBACK",
         "telephony_configured": has_tel,
         "speech_configured": has_speech,
         "websocket_configured": has_wss,
         "service_status": svc_status,
         "pstn_network_verified": False,
-        "telephony_provider": settings.telephony_provider or "NOT_CONFIGURED (Exotel / Plivo supported)",
+        "telephony_provider": settings.telephony_provider or "NOT_CONFIGURED (LiveKit Phone Numbers SIP ready)",
         "speech_provider": settings.speech_provider or "NOT_CONFIGURED (Sarvam AI supported)",
-        "configured_phone_number": settings.insuracall_phone_number if has_tel else "",
+        "configured_phone_number": phone_clean if has_tel else "",
+        "is_us_international_number": bool(has_tel and phone_clean.startswith("+1")),
+        "international_calling_disclosure": intl_disclosure,
         "public_webhook_url": settings.public_webhook_url or "",
         "public_audio_websocket_url": settings.public_audio_websocket_url or "",
         "call_recording_enabled": settings.call_recording_enabled,
@@ -492,17 +510,21 @@ def get_insuracall_provider_status(settings: Settings) -> dict[str, Any]:
         "languages": langs,
         "pstn_providers_evaluation": pstn_eval["evaluation"],
         "setup_requirements": [
-            "Internet WebRTC calling: Configure LIVEKIT_URL, LIVEKIT_API_KEY, and LIVEKIT_API_SECRET from LiveKit Cloud.",
-            "Indian PSTN calling: Register Exotel AgentStream or Plivo + KYC/TRAI verification & provision a +91 DID.",
-            "Obtain a streaming Indian-language speech API key (e.g., Sarvam AI Saarika STT + Bulbul TTS).",
+            "Internet WebRTC calling: Active via LiveKit Cloud (`insuralife-medisync`).",
+            "US Phone Helpline (LiveKit Phone Numbers): Confirm US local number rental in LiveKit Cloud Telephony and set TELEPHONY_PROVIDER=livekit_phone + INSURACALL_PHONE_NUMBER.",
+            "Speech engine: Sarvam AI Saarika STT + Bulbul TTS configured.",
         ],
         "honest_disclosure": (
-            "Telephony & speech credentials are present; execute a live PSTN carrier verification call before advertising LIVE status."
-            if svc_status == "CONFIGURED_REQUIRES_PSTN_VERIFICATION"
+            "LiveKit US telephone number is configured and routed to medisync-sip-agent; complete an inbound test call and note ISD charges apply for Indian callers dialing +1."
+            if is_livekit_phone
             else (
-                "LiveKit WebRTC internet voice calling is configured; ordinary PSTN phone dialing awaits Exotel/Plivo carrier activation."
-                if has_livekit
-                else "Real PSTN calling awaits Exotel/Plivo KYC & activation; LiveKit WebRTC internet calling awaits LiveKit Cloud credentials."
+                "Telephony & speech credentials are present; execute a live PSTN carrier verification call before advertising LIVE status."
+                if svc_status == "CONFIGURED_REQUIRES_PSTN_VERIFICATION"
+                else (
+                    "LiveKit WebRTC internet voice calling & SIP dispatch worker are ready; US phone number confirmation in LiveKit Cloud awaits user approval."
+                    if has_livekit
+                    else "Real PSTN calling awaits LiveKit Phone Number or SIP setup; LiveKit WebRTC internet calling awaits LiveKit Cloud credentials."
+                )
             )
         ),
     }

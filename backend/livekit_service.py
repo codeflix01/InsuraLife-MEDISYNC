@@ -16,7 +16,11 @@ from livekit import api as livekit_api
 from config import Settings
 from db import Database, now_iso
 from insuracall import SUPPORTED_LANG_CODES, clear_temp_call_context
-from livekit_voice_agent import LiveKitVoiceSessionAgent
+from livekit_voice_agent import (
+    LiveKitVoiceSessionAgent,
+    create_livekit_agents_worker_entrypoint,
+    ensure_sip_room_session,
+)
 
 
 LIVEKIT_TOKEN_TTL_MINUTES = 15
@@ -25,10 +29,15 @@ MAX_CONCURRENT_LIVEKIT_SESSIONS = 3
 GUEST_SESSIONS_PER_10M = 5
 AUTH_SESSIONS_PER_10M = 12
 RATE_WINDOW_SECONDS = 600.0
+LIVEKIT_SIP_AGENT_NAME = "medisync-sip-agent"
+LIVEKIT_SIP_ROOM_PREFIX = "call-medisync-"
+LIVEKIT_SIP_DISPATCH_RULE_NAME = "medisync-inbound-sip"
 
 # Active embedded room agents keyed by session_id
 _ACTIVE_LK_AGENTS: dict[str, LiveKitVoiceSessionAgent] = {}
 _ACTIVE_LK_TASKS: dict[str, asyncio.Task] = {}
+_ACTIVE_LK_AGENT_SERVER: Any = None
+_ACTIVE_LK_WORKER_TASK: asyncio.Task | None = None
 _LK_RATE_BUCKETS: dict[str, deque[float]] = defaultdict(deque)
 
 
@@ -316,3 +325,235 @@ async def stop_livekit_call_session(database: Database, session_id: str, setting
 
 def get_active_livekit_agent(session_id: str) -> LiveKitVoiceSessionAgent | None:
     return _ACTIVE_LK_AGENTS.get(session_id)
+
+
+def build_livekit_sip_dispatch_request(
+    *,
+    room_prefix: str = LIVEKIT_SIP_ROOM_PREFIX,
+    agent_name: str = LIVEKIT_SIP_AGENT_NAME,
+    rule_name: str = LIVEKIT_SIP_DISPATCH_RULE_NAME,
+    trunk_ids: list[str] | None = None,
+) -> livekit_api.CreateSIPDispatchRuleRequest:
+    """Build a LiveKit Cloud SIP Dispatch Rule routing inbound phone calls straight to MEDISYNC AI."""
+    room_cfg = livekit_api.RoomConfiguration(
+        agents=[
+            livekit_api.RoomAgentDispatch(
+                agent_name=agent_name,
+                metadata=json.dumps({"channel": "livekit_phone_sip", "language": "hi"}),
+            )
+        ]
+    )
+    return livekit_api.CreateSIPDispatchRuleRequest(
+        rule=livekit_api.SIPDispatchRule(
+            dispatch_rule_individual=livekit_api.SIPDispatchRuleIndividual(room_prefix=room_prefix)
+        ),
+        trunk_ids=list(trunk_ids or []),
+        name=rule_name,
+        metadata=json.dumps({"app": "insuralife-medisync", "agent": agent_name}),
+        room_config=room_cfg,
+    )
+
+
+async def ensure_livekit_sip_dispatch_rule(
+    settings: Settings,
+    *,
+    create_if_missing: bool = False,
+) -> dict[str, Any]:
+    """Inspect existing LiveKit Cloud SIP Dispatch Rules & Inbound Trunks, provisioning rule if requested."""
+    if not is_livekit_configured(settings):
+        return {
+            "livekit_configured": False,
+            "dispatch_rule_ready": False,
+            "rules": [],
+            "inbound_trunks": [],
+            "error": "LiveKit Cloud credentials not configured.",
+        }
+    try:
+        async with livekit_api.LiveKitAPI(
+            settings.livekit_url,
+            settings.livekit_api_key,
+            settings.livekit_api_secret,
+        ) as lk_client:
+            rules_resp = await asyncio.wait_for(
+                lk_client.sip.list_sip_dispatch_rule(livekit_api.ListSIPDispatchRuleRequest()),
+                timeout=6.0,
+            )
+            trunks_resp = await asyncio.wait_for(
+                lk_client.sip.list_sip_inbound_trunk(livekit_api.ListSIPInboundTrunkRequest()),
+                timeout=6.0,
+            )
+            rules = list(getattr(rules_resp, "items", []) or [])
+            matched = [
+                r
+                for r in rules
+                if getattr(r, "name", "") == LIVEKIT_SIP_DISPATCH_RULE_NAME
+                or any(
+                    getattr(a, "agent_name", "") == LIVEKIT_SIP_AGENT_NAME
+                    for a in getattr(getattr(r, "room_config", None), "agents", []) or []
+                )
+            ]
+            created_rule_id = ""
+            if not matched and create_if_missing:
+                req = build_livekit_sip_dispatch_request()
+                created = await asyncio.wait_for(
+                    lk_client.sip.create_sip_dispatch_rule(req),
+                    timeout=6.0,
+                )
+                created_rule_id = str(getattr(created, "sip_dispatch_rule_id", "") or "")
+                matched = [created]
+
+            return {
+                "livekit_configured": True,
+                "dispatch_rule_ready": bool(matched),
+                "created_rule_id": created_rule_id,
+                "worker_connected": bool(_ACTIVE_LK_WORKER_TASK and not _ACTIVE_LK_WORKER_TASK.done()),
+                "agent_name": LIVEKIT_SIP_AGENT_NAME,
+                "room_prefix": LIVEKIT_SIP_ROOM_PREFIX,
+                "rules": [
+                    {
+                        "id": str(getattr(r, "sip_dispatch_rule_id", "")),
+                        "name": str(getattr(r, "name", "")),
+                    }
+                    for r in (rules if not created_rule_id else [*rules, *matched])
+                ],
+                "inbound_trunks": [
+                    {
+                        "id": str(getattr(t, "sip_trunk_id", "")),
+                        "name": str(getattr(t, "name", "")),
+                        "numbers": list(getattr(t, "numbers", []) or []),
+                    }
+                    for t in (getattr(trunks_resp, "items", []) or [])
+                ],
+            }
+    except Exception as exc:
+        return {
+            "livekit_configured": True,
+            "dispatch_rule_ready": False,
+            "worker_connected": bool(_ACTIVE_LK_WORKER_TASK and not _ACTIVE_LK_WORKER_TASK.done()),
+            "rules": [],
+            "inbound_trunks": [],
+            "error": str(exc)[:180],
+        }
+
+
+async def start_background_livekit_agent_worker(
+    *,
+    database: Database,
+    orchestrator: Any,
+    settings: Settings,
+    build_dashboard_fn: Callable[[dict], dict] | None = None,
+) -> bool:
+    """Register an in-process LiveKit AgentServer worker so inbound PSTN/SIP calls dispatch automatically."""
+    global _ACTIVE_LK_AGENT_SERVER, _ACTIVE_LK_WORKER_TASK
+    if not is_livekit_configured(settings):
+        return False
+    if _ACTIVE_LK_WORKER_TASK is not None and not _ACTIVE_LK_WORKER_TASK.done():
+        return True
+    try:
+        server = create_livekit_agents_worker_entrypoint(
+            database=database,
+            orchestrator=orchestrator,
+            settings=settings,
+            build_dashboard_fn=build_dashboard_fn,
+            agent_name=LIVEKIT_SIP_AGENT_NAME,
+        )
+        _ACTIVE_LK_AGENT_SERVER = server
+        _ACTIVE_LK_WORKER_TASK = asyncio.create_task(server.run(devmode=False))
+        return True
+    except Exception:
+        return False
+
+
+async def stop_background_livekit_agent_worker() -> None:
+    global _ACTIVE_LK_AGENT_SERVER, _ACTIVE_LK_WORKER_TASK
+    if _ACTIVE_LK_AGENT_SERVER is not None:
+        try:
+            await _ACTIVE_LK_AGENT_SERVER.aclose()
+        except Exception:
+            pass
+        _ACTIVE_LK_AGENT_SERVER = None
+    if _ACTIVE_LK_WORKER_TASK is not None and not _ACTIVE_LK_WORKER_TASK.done():
+        _ACTIVE_LK_WORKER_TASK.cancel()
+        try:
+            await _ACTIVE_LK_WORKER_TASK
+        except (asyncio.CancelledError, Exception):
+            pass
+    _ACTIVE_LK_WORKER_TASK = None
+
+
+async def handle_livekit_webhook_event(
+    raw_body: bytes,
+    auth_header: str,
+    *,
+    database: Database,
+    orchestrator: Any,
+    settings: Settings,
+    build_dashboard_fn: Callable[[dict], dict] | None = None,
+) -> dict[str, Any]:
+    """Verify LiveKit Cloud webhook JWT and spawn MEDISYNC AI if a SIP caller joins without an active agent."""
+    if not is_livekit_configured(settings):
+        raise ValueError("LiveKit Cloud credentials are not configured.")
+    verifier = livekit_api.TokenVerifier(settings.livekit_api_key, settings.livekit_api_secret)
+    receiver = livekit_api.WebhookReceiver(verifier)
+    event = receiver.receive(raw_body.decode("utf-8"), auth_header or "")
+    ev_name = str(getattr(event, "event", "") or "")
+    room_obj = getattr(event, "room", None)
+    room_name = str(getattr(room_obj, "name", "") or "")
+    part = getattr(event, "participant", None)
+    part_identity = str(getattr(part, "identity", "") or "")
+    part_kind = str(getattr(part, "kind", "") or "")
+    part_attrs = dict(getattr(part, "attributes", {}) or {})
+
+    is_sip_caller = ("SIP" in part_kind.upper()) or part_identity.startswith("sip_") or bool(part_attrs.get("sip.callID"))
+    is_pstn_room = room_name.startswith(LIVEKIT_SIP_ROOM_PREFIX) or room_name.startswith("sip-")
+
+    if ev_name in {"participant_joined", "room_started"} and (is_sip_caller or is_pstn_room):
+        already_active = any(
+            getattr(a, "room_name", "") == room_name for a in _ACTIVE_LK_AGENTS.values()
+        )
+        if not already_active and room_name:
+            session_id = ensure_sip_room_session(
+                database=database,
+                room_name=room_name,
+                caller_phone=str(part_attrs.get("sip.phoneNumber") or ""),
+                sip_call_id=str(part_attrs.get("sip.callID") or ""),
+                language="hi",
+            )
+            agent_jwt = mint_livekit_participant_token(
+                settings=settings,
+                room_name=room_name,
+                identity=f"medisync-sip-ai-{session_id[:8]}",
+                display_name="InsuraLife MEDISYNC AI",
+                metadata={"session_id": session_id, "channel": "livekit_phone_sip"},
+                is_agent=True,
+                ttl_minutes=LIVEKIT_TOKEN_TTL_MINUTES,
+            )
+            agent = LiveKitVoiceSessionAgent(
+                session_id=session_id,
+                room_name=room_name,
+                livekit_url=settings.livekit_url,
+                agent_token=agent_jwt,
+                database=database,
+                orchestrator=orchestrator,
+                settings=settings,
+                language="hi",
+                build_dashboard_fn=build_dashboard_fn,
+                on_close=_cleanup_agent_entry,
+                max_duration_seconds=MAX_LIVEKIT_SESSION_SECONDS,
+                wait_for_caller_before_greeting=True,
+                greeting_override=(
+                    "Namaste, welcome to InsuraLife MEDISYNC AI. "
+                    "Aap Hindi, Marathi, Tamil ya English mein baat kar sakte hain. How can I help you today?"
+                ),
+            )
+            _ACTIVE_LK_AGENTS[session_id] = agent
+            _ACTIVE_LK_TASKS[session_id] = asyncio.create_task(agent.run())
+            return {"ok": True, "event": ev_name, "spawned_agent": True, "session_id": session_id, "room": room_name}
+
+    if ev_name == "room_finished" and room_name:
+        for sid, a in list(_ACTIVE_LK_AGENTS.items()):
+            if getattr(a, "room_name", "") == room_name:
+                await stop_livekit_call_session(database, sid, settings=settings)
+        return {"ok": True, "event": ev_name, "cleaned_room": room_name}
+
+    return {"ok": True, "event": ev_name, "spawned_agent": False, "room": room_name}

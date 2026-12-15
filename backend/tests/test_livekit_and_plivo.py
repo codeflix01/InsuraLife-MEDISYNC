@@ -383,3 +383,91 @@ def test_cross_user_isolation_in_livekit_conversations(tmp_path):
         await stop_livekit_call_session(db, s2["session_id"])
 
     asyncio.run(_run())
+
+
+def test_livekit_sip_dispatch_and_international_disclosure():
+    from livekit_service import (
+        LIVEKIT_SIP_AGENT_NAME,
+        LIVEKIT_SIP_DISPATCH_RULE_NAME,
+        LIVEKIT_SIP_ROOM_PREFIX,
+        build_livekit_sip_dispatch_request,
+    )
+
+    req = build_livekit_sip_dispatch_request()
+    assert req.name == LIVEKIT_SIP_DISPATCH_RULE_NAME
+    assert req.rule.dispatch_rule_individual.room_prefix == LIVEKIT_SIP_ROOM_PREFIX
+    assert req.room_config.agents[0].agent_name == LIVEKIT_SIP_AGENT_NAME
+
+    s = _dummy_settings(
+        livekit_url="wss://insuralife-medisync-2pc42z85.livekit.cloud",
+        livekit_api_key="APIkeyTest",
+        livekit_api_secret="SecretValueMustBeLongEnough123456",
+        speech_provider="sarvam",
+        speech_api_key="sarvam_test",
+        telephony_provider="livekit_phone",
+        insuracall_phone_number="+12402127053",
+    )
+    st = get_insuracall_provider_status(s)
+    assert st["telephony_configured"] is True
+    assert st["configured_phone_number"] == "+12402127053"
+    assert st["is_us_international_number"] is True
+    assert "international" in st["international_calling_disclosure"].lower()
+    assert st["livekit_sip_agent_name"] == LIVEKIT_SIP_AGENT_NAME
+
+
+def test_livekit_sip_worker_entrypoint_and_session(tmp_path):
+    from livekit_voice_agent import create_livekit_agents_worker_entrypoint, ensure_sip_room_session
+
+    s = _dummy_settings(
+        database_url="",
+        state_dir=tmp_path,
+        db_path=tmp_path / "sip_worker.db",
+        files_dir=tmp_path / "files",
+        livekit_url="wss://medisync-test.livekit.cloud",
+        livekit_api_key="APIkeyTest123",
+        livekit_api_secret="SecretValueMustNeverLeakToFrontend1234567890",
+    )
+    db = Database(s)
+    sid1 = ensure_sip_room_session(
+        database=db,
+        room_name="call-medisync-sip-01",
+        caller_phone="+919800000123",
+        sip_call_id="SCL_test_01",
+        language="hi",
+    )
+    # Reusing the same active SIP room returns the same session_id without duplicating rows
+    sid2 = ensure_sip_room_session(
+        database=db,
+        room_name="call-medisync-sip-01",
+        caller_phone="+919800000123",
+        sip_call_id="SCL_test_01",
+        language="hi",
+    )
+    assert sid1 == sid2
+    server = create_livekit_agents_worker_entrypoint(db, None, s)
+    assert server is not None
+
+
+def test_livekit_webhook_rejects_bad_signature(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    s = _dummy_settings(
+        database_url="",
+        state_dir=tmp_path,
+        db_path=tmp_path / "lk_wh.db",
+        files_dir=tmp_path / "files",
+        livekit_url="wss://medisync-test.livekit.cloud",
+        livekit_api_key="APIkeyTest123",
+        livekit_api_secret="SecretValueMustNeverLeakToFrontend1234567890",
+    )
+    db = Database(s)
+    app = FastAPI()
+    app.include_router(build_insuracall_router(db, None, s, lambda: {}, lambda _u: {}))
+    client = TestClient(app)
+    r = client.post(
+        "/api/insuracall/livekit/webhook",
+        content=b'{"event":"room_started","room":{"name":"call-medisync-1"}}',
+        headers={"Authorization": "Bearer invalid.jwt.sig"},
+    )
+    assert r.status_code == 401

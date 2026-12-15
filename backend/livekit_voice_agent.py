@@ -28,6 +28,7 @@ from insuracall import (
     call_sarvam_stt_async,
     call_sarvam_tts_async,
     clear_temp_call_context,
+    hash_phone,
     pcm_rms_energy,
     process_insuracall_turn,
 )
@@ -94,6 +95,9 @@ class LiveKitVoiceSessionAgent:
         max_duration_seconds: int = 600,
         abandoned_join_timeout_seconds: int = 45,
         on_room_cleanup: Callable[[str], Any] | None = None,
+        wait_for_caller_before_greeting: bool = False,
+        greeting_override: str = "",
+        already_connected: bool = False,
     ) -> None:
         self.session_id = session_id
         self.room_name = room_name
@@ -109,6 +113,9 @@ class LiveKitVoiceSessionAgent:
         self.max_duration_seconds = max_duration_seconds
         self.abandoned_join_timeout_seconds = abandoned_join_timeout_seconds
         self.on_room_cleanup = on_room_cleanup
+        self.wait_for_caller_before_greeting = wait_for_caller_before_greeting
+        self.greeting_override = greeting_override
+        self.already_connected = already_connected
 
         self.room = rtc.Room()
         self.audio_source = rtc.AudioSource(AGENT_SAMPLE_RATE, AGENT_NUM_CHANNELS)
@@ -116,6 +123,7 @@ class LiveKitVoiceSessionAgent:
 
         self._stop_event = asyncio.Event()
         self._playback_cancel = asyncio.Event()
+        self._caller_ready_event = asyncio.Event()
         self._playback_task: asyncio.Task | None = None
         self._playback_gen = 0
         self._track_tasks: set[asyncio.Task] = set()
@@ -339,10 +347,12 @@ class LiveKitVoiceSessionAgent:
         def _on_participant_joined(_participant: rtc.RemoteParticipant):
             self._caller_joined = True
             self._last_activity = time.monotonic()
+            self._caller_ready_event.set()
 
         @self.room.on("track_subscribed")
         def _on_track_subscribed(track: rtc.Track, publication: rtc.RemoteTrackPublication, participant: rtc.RemoteParticipant):
             self._caller_joined = True
+            self._caller_ready_event.set()
             if track.kind == rtc.TrackKind.KIND_AUDIO:
                 t = asyncio.create_task(self._consume_remote_audio_track(track))
                 self._track_tasks.add(t)
@@ -369,14 +379,32 @@ class LiveKitVoiceSessionAgent:
             asyncio.create_task(self.stop())
 
         try:
-            await self.room.connect(self.livekit_url, self.agent_token)
+            if not self.already_connected or not self.room.isconnected():
+                await self.room.connect(self.livekit_url, self.agent_token)
+            # Attach already-present SIP/WebRTC remote tracks if agent joined after caller
+            for rp in list(self.room.remote_participants.values()):
+                self._caller_joined = True
+                self._caller_ready_event.set()
+                for pub in list(rp.track_publications.values()):
+                    if pub.track is not None and pub.track.kind == rtc.TrackKind.KIND_AUDIO:
+                        t = asyncio.create_task(self._consume_remote_audio_track(pub.track))
+                        self._track_tasks.add(t)
+                        t.add_done_callback(self._track_tasks.discard)
+
             self.local_track = rtc.LocalAudioTrack.create_audio_track("medisync-ai-voice", self.audio_source)
             await self.room.local_participant.publish_track(self.local_track)
 
             with self.database.connect() as con:
                 con.execute("UPDATE insuracall_sessions SET status='LIVEKIT_CONNECTED' WHERE id=?", (self.session_id,))
 
-            greeting = SPOKEN_GREETINGS.get(self.language, SPOKEN_GREETINGS["en"])
+            if self.wait_for_caller_before_greeting and not self._caller_ready_event.is_set():
+                try:
+                    await asyncio.wait_for(self._caller_ready_event.wait(), timeout=4.0)
+                    await asyncio.sleep(0.25)
+                except asyncio.TimeoutError:
+                    pass
+
+            greeting = self.greeting_override or SPOKEN_GREETINGS.get(self.language, SPOKEN_GREETINGS["en"])
             await self._emit_data({"type": "transcript", "speaker": "assistant", "text": greeting, "language": self.language})
             self._start_playback(greeting, self.language)
 
@@ -432,18 +460,65 @@ class LiveKitVoiceSessionAgent:
                 pass
 
 
+def ensure_sip_room_session(
+    *,
+    database: Database,
+    room_name: str,
+    caller_phone: str = "",
+    sip_call_id: str = "",
+    language: str = "hi",
+) -> str:
+    """Create or reuse an isolated guest call session row for an inbound LiveKit SIP/Phone room."""
+    import uuid
+    from datetime import datetime, timedelta, timezone
+
+    clean_room = (room_name or "").strip()[:120]
+    with database.connect() as con:
+        existing = con.execute(
+            "SELECT id FROM insuracall_sessions WHERE provider_call_sid=? AND status NOT IN ('ENDED','DISCONNECTED') ORDER BY started_at DESC LIMIT 1",
+            (clean_room,),
+        ).fetchone()
+        if existing:
+            return str(existing["id"])
+
+        sid = str(uuid.uuid4())
+        ts = now_iso()
+        exp_ts = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()
+        digits = "".join(c for c in (caller_phone or "") if c.isdigit())
+        p_hash = hash_phone(caller_phone) if len(digits) >= 10 else ""
+        con.execute(
+            """
+            INSERT INTO insuracall_sessions(
+                id, provider_call_sid, provider_name, caller_phone_hash, is_guest, auth_verified,
+                language, voice_gender, status, started_at, expires_at, consent_transcript, consent_recording, is_local_pipeline_test
+            ) VALUES (?,?,?,?,1,0,?,'female','LIVEKIT_SIP_CONNECTED',?,?,0,0,0)
+            """,
+            (sid, clean_room or (sip_call_id or sid), "LIVEKIT_PHONE_SIP", p_hash, language if language in SUPPORTED_LANG_CODES else "hi", ts, exp_ts),
+        )
+    return sid
+
+
 def create_livekit_agents_worker_entrypoint(
     database: Database,
     orchestrator: Any,
     settings: Settings,
     build_dashboard_fn: Callable[[dict], dict] | None = None,
+    agent_name: str = "medisync-sip-agent",
 ):
-    """Build a standalone `livekit-agents` AgentServer compatible entrypoint."""
-    from livekit.agents import AgentServer, JobContext
+    """Build a thread-safe `livekit-agents` AgentServer entrypoint for inbound SIP phone dispatch."""
+    from livekit.agents import AgentServer, JobContext, JobExecutorType
 
-    server = AgentServer()
+    server = AgentServer(
+        ws_url=settings.livekit_url or None,
+        api_key=settings.livekit_api_key or None,
+        api_secret=settings.livekit_api_secret or None,
+        port=0,
+        prometheus_port=None,
+        job_executor_type=JobExecutorType.THREAD,
+        num_idle_processes=0,
+    )
 
-    @server.rtc_session()
+    @server.rtc_session(agent_name=agent_name)
     async def medisync_rtc_session(ctx: JobContext):
         await ctx.connect()
         meta: dict[str, Any] = {}
@@ -451,8 +526,27 @@ def create_livekit_agents_worker_entrypoint(
             meta = json.loads(ctx.room.metadata or "{}") if ctx.room.metadata else {}
         except Exception:
             meta = {}
-        session_id = str(meta.get("session_id") or ctx.room.name)
+
+        caller_phone = ""
+        sip_call_id = ""
+        for rp in ctx.room.remote_participants.values():
+            attrs = getattr(rp, "attributes", None) or {}
+            if attrs.get("sip.phoneNumber"):
+                caller_phone = str(attrs["sip.phoneNumber"])
+            if attrs.get("sip.callID"):
+                sip_call_id = str(attrs["sip.callID"])
+
         lang = str(meta.get("language") or "hi")
+        session_id = str(meta.get("session_id") or "")
+        if not session_id:
+            session_id = ensure_sip_room_session(
+                database=database,
+                room_name=ctx.room.name,
+                caller_phone=caller_phone,
+                sip_call_id=sip_call_id,
+                language=lang,
+            )
+
         agent = LiveKitVoiceSessionAgent(
             session_id=session_id,
             room_name=ctx.room.name,
@@ -463,6 +557,12 @@ def create_livekit_agents_worker_entrypoint(
             settings=settings,
             language=lang,
             build_dashboard_fn=build_dashboard_fn,
+            wait_for_caller_before_greeting=True,
+            greeting_override=(
+                "Namaste, welcome to InsuraLife MEDISYNC AI. "
+                "Aap Hindi, Marathi, Tamil ya English mein baat kar sakte hain. How can I help you today?"
+            ),
+            already_connected=True,
         )
         agent.room = ctx.room
         await agent.run()

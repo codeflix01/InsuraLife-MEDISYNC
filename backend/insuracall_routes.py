@@ -15,8 +15,10 @@ from pydantic import BaseModel, Field
 from db import hash_password, now_iso
 from livekit_service import (
     LiveKitQuotaError,
+    ensure_livekit_sip_dispatch_rule,
     get_active_livekit_agent,
     get_livekit_status,
+    handle_livekit_webhook_event,
     is_livekit_configured,
     start_livekit_call_session,
     stop_livekit_call_session,
@@ -428,6 +430,34 @@ def build_insuracall_router(database, orchestrator, settings, user_from_token, b
     @router.get("/api/insuracall/livekit/status")
     def livekit_status_endpoint():
         return get_livekit_status(settings)
+
+    @router.get("/api/insuracall/livekit/sip/status")
+    async def livekit_sip_status_endpoint():
+        return await ensure_livekit_sip_dispatch_rule(settings, create_if_missing=False)
+
+    @router.post("/api/insuracall/livekit/sip/provision-dispatch")
+    async def livekit_sip_provision_dispatch(user: dict = Depends(user_from_token)):
+        if user["role"] not in ("asha", "doctor", "insurer"):
+            raise HTTPException(403, "SIP dispatch provisioning restricted to ops/clinical roles.")
+        return await ensure_livekit_sip_dispatch_rule(settings, create_if_missing=True)
+
+    @router.post("/api/insuracall/livekit/webhook")
+    async def livekit_cloud_webhook(request: Request, authorization: str = Header(default="")):
+        """Verified LiveKit Cloud webhook spawning MEDISYNC AI for inbound SIP phone rooms."""
+        if not is_livekit_configured(settings):
+            raise HTTPException(503, "LiveKit credentials are not configured.")
+        raw = await request.body()
+        try:
+            return await handle_livekit_webhook_event(
+                raw,
+                authorization,
+                database=database,
+                orchestrator=orchestrator,
+                settings=settings,
+                build_dashboard_fn=build_dashboard_fn,
+            )
+        except Exception as exc:
+            raise HTTPException(401, f"Invalid LiveKit webhook signature or payload: {str(exc)[:80]}") from exc
 
     def _optional_caller_user(authorization: str) -> dict[str, Any] | None:
         if not authorization or not authorization.startswith("Bearer "):
