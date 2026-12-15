@@ -1,0 +1,98 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-medisync}
+      POSTGRES_USER: ${POSTGRES_USER:-medisync}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - medisync_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-medisync} -d $${POSTGRES_DB:-medisync}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      INSURALIFE_MODE: PRODUCTION
+      INSURALIFE_ENV: production
+      INSURALIFE_ALLOW_DEMO_MODE: "false"
+      INSURALIFE_JWT_SECRET: ${INSURALIFE_JWT_SECRET:?Set >=32 char random INSURALIFE_JWT_SECRET}
+      INSURALIFE_STATE_DIR: /data/runtime
+      INSURALIFE_CORS_ORIGINS: ${INSURALIFE_CORS_ORIGINS:?Set exact HTTPS origin(s)}
+      DATABASE_URL: postgresql://${POSTGRES_USER:-medisync}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-medisync}
+      TELEPHONY_PROVIDER: ${TELEPHONY_PROVIDER:-}
+      INSURACALL_PHONE_NUMBER: ${INSURACALL_PHONE_NUMBER:-}
+      TELEPHONY_ACCOUNT_ID: ${TELEPHONY_ACCOUNT_ID:-}
+      TELEPHONY_API_KEY: ${TELEPHONY_API_KEY:-}
+      TELEPHONY_API_SECRET: ${TELEPHONY_API_SECRET:-}
+      PUBLIC_WEBHOOK_URL: ${PUBLIC_WEBHOOK_URL:-}
+      PUBLIC_AUDIO_WEBSOCKET_URL: ${PUBLIC_AUDIO_WEBSOCKET_URL:-}
+      SPEECH_PROVIDER: ${SPEECH_PROVIDER:-}
+      SPEECH_API_KEY: ${SPEECH_API_KEY:-}
+      LLM_API_URL: ${LLM_API_URL:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_MODEL: ${GEMINI_MODEL:-gemini-2.0-flash}
+      OLLAMA_MODEL: ${OLLAMA_MODEL:-}
+      OLLAMA_URL: ${OLLAMA_URL:-}
+      LIVE_KNOWLEDGE_FETCH: ${LIVE_KNOWLEDGE_FETCH:-false}
+      GOOGLE_MAPS_SERVER_API_KEY: ${GOOGLE_MAPS_SERVER_API_KEY:-}
+      GOOGLE_MAPS_BROWSER_API_KEY: ${GOOGLE_MAPS_BROWSER_API_KEY:-}
+      GOOGLE_MAPS_PLACES_ENABLED: ${GOOGLE_MAPS_PLACES_ENABLED:-true}
+      GOOGLE_MAPS_DAILY_QUOTA_LIMIT: ${GOOGLE_MAPS_DAILY_QUOTA_LIMIT:-500}
+      FACILITIES_API_URL: ${FACILITIES_API_URL:-}
+      FACILITIES_API_KEY: ${FACILITIES_API_KEY:-}
+      EXTERNAL_ISSUER_API_URL: ${EXTERNAL_ISSUER_API_URL:-}
+      EXTERNAL_ISSUER_API_KEY: ${EXTERNAL_ISSUER_API_KEY:-}
+      ABDM_CLIENT_ID: ${ABDM_CLIENT_ID:-}
+      ABDM_CLIENT_SECRET: ${ABDM_CLIENT_SECRET:-}
+      DIGILOCKER_CLIENT_ID: ${DIGILOCKER_CLIENT_ID:-}
+      DIGILOCKER_CLIENT_SECRET: ${DIGILOCKER_CLIENT_SECRET:-}
+      INSURER_PROVIDER_API_URL: ${INSURER_PROVIDER_API_URL:-}
+      INSURER_PROVIDER_API_KEY: ${INSURER_PROVIDER_API_KEY:-}
+      CLAIMS_TPA_API_URL: ${CLAIMS_TPA_API_URL:-}
+      CLAIMS_TPA_API_KEY: ${CLAIMS_TPA_API_KEY:-}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      SMTP_FROM: ${SMTP_FROM:-}
+      SMS_API_URL: ${SMS_API_URL:-}
+      SMS_API_KEY: ${SMS_API_KEY:-}
+    volumes:
+      - medisync_uploads:/data/runtime
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/ready')"]
+      interval: 20s
+      timeout: 5s
+      retries: 3
+
+  frontend:
+    build:
+      context: .
+      dockerfile: frontend/Dockerfile
+      args:
+        VITE_GOOGLE_MAPS_JS_API_KEY: ${VITE_GOOGLE_MAPS_JS_API_KEY:-}
+    restart: unless-stopped
+    ports:
+      - "8080:80"
+    depends_on:
+      backend:
+        condition: service_healthy
+
+volumes:
+  medisync_pgdata:
+  medisync_uploads:

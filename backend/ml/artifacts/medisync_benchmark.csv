@@ -1,0 +1,8 @@
+Suite,Cases,Observed Score,Latency_ms
+Emergency Red-Flag Screening,24,100.0% (F1=1.0),0.36
+Multilingual Voice Routing,8,100.0%,—
+CareTwin Constraint & Overlap Guard,3,100.0%,0.071
+CareBarrier Detection,4,100.0%,—
+VoiceBack Teach-Back,3,100.0%,—
+8-Agent Unified Action Plan,8,100% Executed,149.61
+Document OCR & Forensics,9,Passed=True,154.45

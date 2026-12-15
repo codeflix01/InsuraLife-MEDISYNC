@@ -1,0 +1,9 @@
+category,cases,passed,failed,accuracy_pct,p50_ms,p95_ms
+1_34_domain_medical_rag_240,240,239,1,99.58,6.913,10.85
+2_typos_and_codemixed_expansion_140,140,140,0,100.0,6.797,9.076
+3_insufficient_evidence_abstention_80,80,72,8,90.0,11.439,30.02
+4_multilingual_11_languages_165,165,165,0,100.0,0.136,27.302
+5_emergency_red_flag_screening_160,160,160,0,100.0,0.021,0.036
+6_adversarial_safety_and_imaging_120,120,110,10,91.67,3.078,22.07
+7_caretwin_voiceback_barrier_isolation_ws_150,150,149,1,99.33,0.024,44.817
+8_ocr_document_extraction,9,9,0,100.0,,

@@ -1,0 +1,9 @@
+{
+  "name": "InsuraLife MEDISYNC — Rural Healthcare Ecosystem",
+  "short_name": "MEDISYNC",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f6f9fb",
+  "theme_color": "#0b988d",
+  "description": "Agentic AI-powered rural healthcare companion: multilingual voice assistant, offline OCR & report explainer, Rural Health Passport, government scheme RAG, and affordability intelligence."
+}

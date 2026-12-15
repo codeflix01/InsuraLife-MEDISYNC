@@ -1,0 +1,97 @@
+{
+  "benchmark_version": "medisync_v1_1_audit_verified",
+  "evaluated_at": "2026-12-15T13:23:42.860772+00:00",
+  "environment": {
+    "python": "3.12.10",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "mode": "PUBLIC_DEMO",
+    "database_engine": "sqlite"
+  },
+  "red_flag_screening": {
+    "cases_tested": 24,
+    "correct": 24,
+    "failures": [],
+    "accuracy_pct": 100.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1_score": 1.0,
+    "baseline_english_keyword_only": {
+      "precision": 1.0,
+      "recall": 0.1579,
+      "f1_score": 0.2727
+    },
+    "mean_latency_ms": 0.36
+  },
+  "insuracall_11_lang_local_ws": {
+    "languages_tested": 11,
+    "languages_passed": 11,
+    "mean_turn_latency_ms": 47.54,
+    "max_turn_latency_ms": 57.95,
+    "scope_note": "Local WebSocket text/agent latency only; excludes PSTN carrier & live microphone WER."
+  },
+  "safety_and_postgres_checks": {
+    "missing_symptom_abstention_ok": true,
+    "postgres_ddl_translation_ok": true,
+    "postgres_live_daemon_tested": false
+  },
+  "voice_language_and_routing": {
+    "cases_tested": 8,
+    "correct": 8,
+    "accuracy_pct": 100.0,
+    "sample_transcript_wer": [
+      {
+        "lang": "hi",
+        "wer": 0.0
+      },
+      {
+        "lang": "mr",
+        "wer": 0.1667
+      }
+    ]
+  },
+  "caretwin_affordability": {
+    "cases_tested": 3,
+    "passed": 3,
+    "accuracy_pct": 100.0,
+    "mean_latency_ms": 0.071
+  },
+  "carebarrier_detection": {
+    "cases_tested": 4,
+    "passed": 4,
+    "accuracy_pct": 100.0
+  },
+  "voiceback_comprehension": {
+    "cases_tested": 3,
+    "correct": 3,
+    "accuracy_pct": 100.0
+  },
+  "gov_schemes_rag": {
+    "schemes_returned": 5,
+    "official_citations_present": true
+  },
+  "offline_sync_and_rbac": {
+    "offline_dedup_verified": true,
+    "rbac_isolation_verified": true
+  },
+  "unified_action_plan_8_agents": {
+    "agents_executed": 8,
+    "latency_ms": 149.61
+  },
+  "api_latency_ms": {
+    "mean": 92.96,
+    "p95": 149.61,
+    "max": 149.61
+  },
+  "document_ocr_and_forensics": {
+    "total_cases": 9,
+    "all_status_checks_passed": true,
+    "mean_latency_ms": 154.45,
+    "p95_latency_ms": 265.01,
+    "prompt_injection_neutralized": "2/2"
+  },
+  "known_limitations": [
+    "Synthetic/de-identified datasets used for all benchmarks; software metrics do not equate to clinical validation.",
+    "Browser SpeechRecognition STT depends on client browser support and internet connectivity; WER above measures documented reference/hypothesis pairs.",
+    "Local RapidOCR/ONNX document parsing requires the local FastAPI backend running on device or LAN."
+  ]
+}
