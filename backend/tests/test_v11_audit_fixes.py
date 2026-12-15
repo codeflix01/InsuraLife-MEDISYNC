@@ -125,6 +125,10 @@ def test_degraded_ai_disclosure_and_postgres_adapter_translation(monkeypatch):
     crt = translate_sqlite_sql_to_postgres("CREATE TABLE t(id INTEGER PRIMARY KEY AUTOINCREMENT, raw BLOB);")
     assert "BIGSERIAL PRIMARY KEY" in crt and "BYTEA" in crt
 
+    crt_users = translate_sqlite_sql_to_postgres("CREATE TABLE users(id INTEGER PRIMARY KEY, username TEXT); CREATE TABLE profiles(user_id INTEGER PRIMARY KEY);")
+    assert "users(id BIGSERIAL PRIMARY KEY" in crt_users
+    assert "profiles(user_id INTEGER PRIMARY KEY)" in crt_users
+
     row = _HybridRow({"cnt": 7, "name": "ok"})
     assert row[0] == 7
     assert row["cnt"] == 7

@@ -1283,6 +1283,22 @@ class Database:
                     (16, "insuramap_saved_facilities_place_ids", now_iso()),
                 )
 
+            if 17 not in applied:
+                if self.engine == "postgresql":
+                    col_def = con.execute(
+                        "SELECT column_default FROM information_schema.columns WHERE table_schema='public' AND table_name='users' AND column_name='id'"
+                    ).fetchone()
+                    if col_def and not col_def["column_default"]:
+                        con.execute("CREATE SEQUENCE IF NOT EXISTS users_id_seq OWNED BY users.id")
+                        con.execute("SELECT setval('users_id_seq', COALESCE((SELECT MAX(id) FROM users), 0) + 1, false)")
+                        con.execute("ALTER TABLE users ALTER COLUMN id SET DEFAULT nextval('users_id_seq')")
+                    if "seq_no" not in self._column_names(con, "audit"):
+                        con.execute("ALTER TABLE audit ADD COLUMN IF NOT EXISTS seq_no BIGSERIAL")
+                con.execute(
+                    "INSERT INTO schema_migrations(version, name, applied_at) VALUES(?,?,?)",
+                    (17, "postgres_users_serial_and_audit_seq", now_iso()),
+                )
+
             # Seed versioned synthetic product catalogue if empty
             ts = now_iso()
             for p in SYNTHETIC_POLICY_TERMS:
@@ -1432,8 +1448,9 @@ class Database:
         ts = now_iso()
         eid = str(uuid.uuid4())
         details_str = json.dumps(details, sort_keys=True, default=str)
+        order_col = "seq_no" if self.engine == "postgresql" else "rowid"
         last = con.execute(
-            "SELECT entry_hash FROM audit ORDER BY rowid DESC LIMIT 1"
+            f"SELECT entry_hash FROM audit ORDER BY {order_col} DESC LIMIT 1"
         ).fetchone()
         prev_hash = (last["entry_hash"] if last and last["entry_hash"] else "GENESIS")
         payload = f"{prev_hash}|{eid}|{user_id}|{action}|{details_str}|{ts}"
@@ -1445,9 +1462,10 @@ class Database:
         return eid
 
     def verify_audit_chain(self) -> dict:
+        order_col = "seq_no" if self.engine == "postgresql" else "rowid"
         with self.connect() as con:
             rows = con.execute(
-                "SELECT rowid, id, user_id, action, details, created_at, prev_hash, entry_hash FROM audit ORDER BY rowid ASC"
+                f"SELECT {order_col} AS rowid, id, user_id, action, details, created_at, prev_hash, entry_hash FROM audit ORDER BY {order_col} ASC"
             ).fetchall()
         expected_prev = "GENESIS"
         checked = 0

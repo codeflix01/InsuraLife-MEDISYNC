@@ -18,6 +18,7 @@ def translate_sqlite_sql_to_postgres(sql: str) -> str:
     if not out:
         return out
     out = re.sub(r"\bINTEGER\s+PRIMARY\s+KEY\s+AUTOINCREMENT\b", "BIGSERIAL PRIMARY KEY", out, flags=re.I)
+    out = re.sub(r"\bid\s+INTEGER\s+PRIMARY\s+KEY\b", "id BIGSERIAL PRIMARY KEY", out, flags=re.I)
     out = re.sub(r"\bBLOB\b", "BYTEA", out, flags=re.I)
 
     # Convert INSERT OR IGNORE INTO tbl(...) VALUES (...) -> INSERT INTO tbl(...) VALUES (...) ON CONFLICT DO NOTHING

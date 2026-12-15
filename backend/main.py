@@ -3921,22 +3921,23 @@ def review_queue(user: dict = Depends(insurer)):
 
 @app.get("/api/audit/timeline")
 def audit_timeline(user: dict = Depends(user_from_token)):
+    order_col = "a.seq_no" if DATABASE.engine == "postgresql" else "a.rowid"
     with DATABASE.connect() as con:
         if user["role"] == "insurer":
             rows = con.execute(
-                """
+                f"""
                 SELECT a.id, a.user_id, u.username, u.role, a.action, a.details, a.created_at, a.entry_hash
                 FROM audit a LEFT JOIN users u ON u.id = a.user_id
-                ORDER BY a.rowid DESC LIMIT 120
+                ORDER BY {order_col} DESC LIMIT 120
                 """
             ).fetchall()
         else:
             rows = con.execute(
-                """
+                f"""
                 SELECT a.id, a.user_id, u.username, u.role, a.action, a.details, a.created_at, a.entry_hash
                 FROM audit a LEFT JOIN users u ON u.id = a.user_id
                 WHERE a.user_id=?
-                ORDER BY a.rowid DESC LIMIT 120
+                ORDER BY {order_col} DESC LIMIT 120
                 """,
                 (user["id"],),
             ).fetchall()
