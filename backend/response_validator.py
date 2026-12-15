@@ -312,6 +312,34 @@ def format_for_voice(text: str, lang: str = "en", detailed: bool = False) -> str
     return " ".join(kept).strip()
 
 
+def _expand_followup_and_regional_query(question: str, conversation_history: list[dict] | None) -> str:
+    """Expand pure regional/Devanagari medical terms & pronoun follow-ups with safe English retrieval hints."""
+    q = (question or "").strip()
+    hints: list[str] = [q]
+    glossary = (
+        (("लिवर", "यकृत", "पीलिया", "कावीळ", "कलेजे", "கல்லீரல்"), "liver hepatic sgpt sgot bilirubin fatty liver"),
+        (("मधुमेह", "शुगर", "साखर", "सர்க்கரை", "ડાયબિટીસ"), "diabetes hba1c glucose blood sugar"),
+        (("किडनी", "मूत्रपिंड", "गुर्दे", "சிறுநீரகம்"), "kidney renal creatinine urine"),
+        (("दिल", "हृदय", "रक्तदाब", "बीपी", "இதயம்"), "heart cardiac hypertension blood pressure"),
+        (("थायरॉइड", "थायरॉईड", "தைராய்டு"), "thyroid tsh endocrine"),
+        (("हीमोग्लोबिन", "खून", "रक्त", "एनीमिया", "अ‍ॅनिमिया", "இரத்த"), "hemoglobin cbc anemia platelets"),
+        (("जांच", "टेस्ट", "अहवाल", "तपासणी", "பரிசோதனை"), "laboratory test diagnostics"),
+        (("बुखार", "ताप", "खोकला", "खांसी", "காய்ச்சல்"), "fever cough infection"),
+    )
+    for terms, eng in glossary:
+        if any(t in q for t in terms):
+            hints.append(eng)
+    # Include the most recent user turn when query is a short follow-up or non-ASCII
+    if conversation_history and (len(q) <= 85 or any(ord(ch) > 127 for ch in q)):
+        for h in reversed(conversation_history):
+            if str(h.get("role") or h.get("speaker") or "").lower() == "user":
+                prev = str(h.get("content") or h.get("text") or "").strip()
+                if prev and prev != q:
+                    hints.append(prev[:160])
+                    break
+    return " ".join(hints)
+
+
 def run_validated_medical_intelligence(
     *,
     question: str,
@@ -325,9 +353,10 @@ def run_validated_medical_intelligence(
     """Execute multi-stage medical RAG + LLM routing + deterministic validation & safety pipeline."""
     # Stage 1-3: Query expansion & medical RAG
     med_idx = get_medical_index()
-    med_ret = med_idx.retrieve(question, k=4, min_score=0.08)
+    retrieval_query = _expand_followup_and_regional_query(question, conversation_history)
+    med_ret = med_idx.retrieve(retrieval_query, k=4, min_score=0.08)
     med_chunks = med_ret["results"]
-    domains = med_ret["domains"] or classify_medical_domains(question)
+    domains = med_ret["domains"] or classify_medical_domains(retrieval_query)
     contradictions = med_ret["contradictions"]
 
     # Deduplicate & merge KB chunks cleanly (gate low-score generic KB hits so weak unrelated queries abstain)
