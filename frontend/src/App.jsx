@@ -787,17 +787,17 @@ function Login({ onLogin }) {
         </p>
         <div className="login-tags">
           <span>Voice AI (EN/HI/MR/TA)</span>
-          <span>InsuraCall AI (Phone)</span>
+          <span>InsuraCall AI (Voice)</span>
           <span>CareTwin Pathways</span>
           <span>Rural Health Passport</span>
           <span>Offline OCR &amp; DTI</span>
         </div>
         <div style={{ background: 'rgba(255,255,255,0.14)', border: '1px solid rgba(255,255,255,0.25)', borderRadius: 16, padding: '14px 18px', maxWidth: 520 }}>
           <div style={{ fontWeight: 800, fontSize: 13, color: '#F6A17C', marginBottom: 4 }}>
-            InsuraCall AI — Healthcare Is One Call Away
+            InsuraCall AI — Voice-First Healthcare Assistant
           </div>
           <div style={{ fontSize: 12.5, color: '#ECF6F6', lineHeight: 1.5 }}>
-            Supports ordinary feature phones &amp; mobile phones without internet (11 Indian languages + PIN-secured personal records + 112/108 emergency escalation).
+            Real-time multilingual voice AI across 11 Indian languages with PIN-protected personal records and instant 112/108 emergency escalation.
           </div>
         </div>
       </div>

@@ -94,6 +94,7 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
   const canvasRef = useRef(null);
   const audioCtxRef = useRef(null);
   const streamRef = useRef(null);
+  const ownsWaveformTracksRef = useRef(false);
   const rafRef = useRef(null);
   const callActiveRef = useRef(false);
   const callPhaseRef = useRef('idle');
@@ -157,19 +158,26 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
   const stopWaveform = () => {
     if (rafRef.current) cancelAnimationFrame(rafRef.current);
     rafRef.current = null;
-    try { streamRef.current?.getTracks().forEach((t) => t.stop()); } catch {}
+    if (ownsWaveformTracksRef.current) {
+      try { streamRef.current?.getTracks().forEach((t) => t.stop()); } catch {}
+    }
+    ownsWaveformTracksRef.current = false;
     streamRef.current = null;
     try { audioCtxRef.current?.close(); } catch {}
     audioCtxRef.current = null;
   };
 
-  const drawWaveformFromStream = (mediaStream) => {
+  const drawWaveformFromStream = (mediaStream, ownTracks = false) => {
     if (!mediaStream || !canvasRef.current) return;
     stopWaveform();
     try {
+      ownsWaveformTracksRef.current = ownTracks;
       streamRef.current = mediaStream;
       const AudioCtx = window.AudioContext || window.webkitAudioContext;
       const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
       audioCtxRef.current = ctx;
       const src = ctx.createMediaStreamSource(mediaStream);
       const analyser = ctx.createAnalyser();
@@ -197,13 +205,23 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
     } catch {}
   };
 
-  const startMicWaveform = async () => {
-    if (!navigator.mediaDevices?.getUserMedia || streamRef.current) return;
+  const startMicWaveform = async (roomOverride = null) => {
+    if (streamRef.current) return;
+    const activeRoom = roomOverride || lkRoomRef.current;
+    try {
+      const micPub = activeRoom?.localParticipant?.getTrackPublication?.(Track.Source.Microphone);
+      const liveTrack = micPub?.track?.mediaStreamTrack;
+      if (liveTrack) {
+        drawWaveformFromStream(new MediaStream([liveTrack]), false);
+        return;
+      }
+    } catch {}
+    if (callMode === 'livekit' || !navigator.mediaDevices?.getUserMedia) return;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
       });
-      drawWaveformFromStream(stream);
+      drawWaveformFromStream(stream, true);
     } catch {}
   };
 
@@ -508,7 +526,13 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
     room.on(RoomEvent.Connected, () => {
       lkConnectedRef.current = true;
       setCallPhase('listening');
-      startMicWaveform();
+      room.startAudio?.().catch(() => {});
+      startMicWaveform(room);
+    });
+    room.on(RoomEvent.LocalTrackPublished, (pub) => {
+      if (pub?.source === Track.Source.Microphone) {
+        startMicWaveform(room);
+      }
     });
     room.on(RoomEvent.Reconnecting, () => {
       setCallPhase('connecting');
@@ -521,8 +545,9 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
     room.on(RoomEvent.TrackSubscribed, (track) => {
       if (track.kind === Track.Kind.Audio && track.mediaStreamTrack) {
         try {
+          room.startAudio?.().catch(() => {});
           const remoteStream = new MediaStream([track.mediaStreamTrack]);
-          drawWaveformFromStream(remoteStream);
+          drawWaveformFromStream(remoteStream, false);
         } catch {}
       }
     });
@@ -578,19 +603,6 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
       setDialogue([]);
       setVoiceNote('');
 
-      // Prompt microphone permission early with echo cancellation + noise suppression
-      if (navigator.mediaDevices?.getUserMedia) {
-        try {
-          const permStream = await navigator.mediaDevices.getUserMedia({
-            audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
-          });
-          permStream.getTracks().forEach((t) => t.stop());
-        } catch {
-          setShowTextPanel(true);
-          setVoiceNote('Microphone access blocked. Allow mic permission in browser settings or use text chat below.');
-        }
-      }
-
       if (status?.livekit_enabled) {
         try {
           const lk = await request(
@@ -614,6 +626,8 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
             adaptiveStream: true,
             dynacast: true,
           });
+          // Unlock WebKit/iOS & Android autoplay inside the direct user tap gesture
+          room.startAudio?.().catch(() => {});
           attachLiveKitRoomHandlers(room);
           setLkSession(lk);
           setLkRoom(room);
@@ -854,10 +868,8 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
 
             <p className="small muted" style={{ marginTop: 12, marginBottom: 0 }}>
               {isLivePstn
-                ? 'Choose free internet Call AI above whenever online, or tap Call Phone Helpline to dial via your phone network. In emergencies, dial 112.'
-                : status?.livekit_enabled
-                ? 'Starts a free internet voice call via LiveKit WebRTC after microphone permission. US (+1) telephone helpline activation awaits your LiveKit confirmation (ISD charges apply for callers in India). Dial 112 in emergencies.'
-                : 'Starts online AI voice assistance after microphone permission. Direct phone dialing awaits telecom activation.'}
+                ? 'By calling, you consent to real-time AI voice processing. Use Call AI above when online, or dial via your phone network. In emergencies, dial 112.'
+                : 'Starts a real-time internet voice conversation after microphone permission & voice consent. Not a substitute for medical care — dial 112 in emergencies.'}
             </p>
           </>
         ) : (
@@ -870,6 +882,10 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
                 connect={true}
                 audio={{ echoCancellation: true, noiseSuppression: true, autoGainControl: true }}
                 video={false}
+                onMediaDeviceFailure={() => {
+                  setShowTextPanel(true);
+                  setVoiceNote('Microphone access denied or unavailable on this device. Allow mic access or type below.');
+                }}
                 onError={(e) => setVoiceNote(e?.message || 'Voice connection error')}
               >
                 <RoomAudioRenderer muted={muted} />
