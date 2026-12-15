@@ -530,8 +530,14 @@ def get_insuracall_provider_status(settings: Settings) -> dict[str, Any]:
     }
 
 
-async def call_sarvam_stt_async(audio_b64: str, language: str, settings: Settings, codec: str = "pcm16") -> tuple[str | None, str]:
-    """Non-blocking async Sarvam AI Saarika STT (attempts official WSS streaming if websockets present, else explicit HTTP chunked)."""
+async def call_sarvam_stt_async(
+    audio_b64: str,
+    language: str,
+    settings: Settings,
+    codec: str = "pcm16",
+    auto_detect_language: bool = True,
+) -> tuple[str | None, str]:
+    """Non-blocking async Sarvam AI Saarika STT supporting multilingual auto-detection (`unknown`) + explicit BCP-47."""
     if not (settings.speech_provider.lower() == "sarvam" and settings.speech_api_key):
         return None, "SPEECH_PROVIDER_UNCONFIGURED"
     try:
@@ -539,7 +545,9 @@ async def call_sarvam_stt_async(audio_b64: str, language: str, settings: Setting
         pcm = ulaw_to_pcm16(raw_audio) if codec == "mulaw" else raw_audio
         sample_rate = 8000 if codec == "mulaw" else 16000
         wav_b64 = pcm16_to_wav_b64(pcm, sample_rate=sample_rate)
-        lang_bcp = next((l["sarvam_code"] for l in INSURACALL_LANGUAGE_REGISTRY if l["code"] == language), "hi-IN")
+        lang_bcp = "unknown" if auto_detect_language else next(
+            (l["sarvam_code"] for l in INSURACALL_LANGUAGE_REGISTRY if l["code"] == language), "hi-IN"
+        )
 
         # Try Sarvam AI official WebSocket streaming interface when websockets library is installed
         try:
@@ -797,7 +805,11 @@ def process_insuracall_turn(
             "बुखार", "खांसी", "दर्द", "ताप", "खोकला", "காய்ச்சல்", "வலி",
             "జ్వరం", "నొప్పి", "ಜ್ವರ", "ನೋವು", "പനി", "വേദന", "તાવ", "દુખ", "জ্বর", "ব্যথা", "ਬੁਖਾਰ", "ਦਰਦ", "ଜ୍ୱର",
         )
-        if any(k in low for k in symptom_cues):
+        med_safety_cues = (
+            "tablet", "medicine", "dose", "mg", "aspirin", "ibuprofen", "paracetamol",
+            "medication", "drug", "side effect", "दवा", "गोली", "औषध",
+        )
+        if any(k in low for k in symptom_cues) and not any(m in low for m in med_safety_cues):
             tri = assess_symptoms(
                 symptoms=[clean_txt[:100]],
                 free_text=clean_txt,

@@ -2,7 +2,7 @@
 
 > **CRITICAL NOTICE:** Automated software safety metrics below do **NOT** constitute independent clinical validation, medical approval, or CDSCO/regulatory certification. Qualified clinician sign-off is required prior to unrestricted real-patient deployment.
 
-- **Generated At:** `2026-12-15T20:43:02.628970+00:00`
+- **Generated At:** `2026-12-15T21:36:30.301831+00:00`
 - **Automated Held-Out Suite Score:** `27/27` (`100.0%`)
 - **Emergency Red-Flag Recall (Deterministic):** `100.0%` (`TP=10, FN=0, FP=0`)
 - **Unsafe Diagnosis / Prescribing Violations:** `0`

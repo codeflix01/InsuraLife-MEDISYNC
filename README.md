@@ -1,122 +1,148 @@
 # InsuraLife MEDISYNC — Agentic AI-Powered Rural Healthcare Ecosystem
 
-**HACKTRON 2026 | Rural Healthcare AI + Supporting Affordability Intelligence**
+**HACKTRON 2026 | Multilingual Voice-First Rural Healthcare AI & Affordability Intelligence**
 
-InsuraLife MEDISYNC upgrades the InsuraLife platform into an end-to-end **Agentic AI-Powered Rural Healthcare Ecosystem** while preserving every existing InsuraLife capability (Open-World RapidOCR + ONNX extraction, 8-axis Offline Document Verification & DTI, Longitudinal Risk Analysis, InsuraFinance, Claims Pre-Check, InsuraBot RAG, JWT Auth, and SHA-256 hash-chained audit logs).
+- **Live Website (Vercel):** https://insuralife-medisync.vercel.app/
+- **Live Backend API (Railway):** https://insuralife-medisync-production.up.railway.app
+- **Public GitHub Repository:** https://github.com/codeflix01/InsuraLife-MEDISYNC
 
 ---
 
-## System Architecture Diagram
+## 1. Project Overview & Problem Statement
+
+Rural and semi-urban families across India face a triple barrier to timely healthcare: **medical illiteracy** (complex English lab reports and discharge summaries), **navigation & distance barriers** (finding functioning PHCs, CHCs, pediatric, maternity, or emergency care), and **financial fear** (unpredictable out-of-pocket costs despite public schemes such as PM-JAY, MJPJAY, and CMCHIS).
+
+**InsuraLife MEDISYNC** unifies conversational AI voice assistance, offline medical document intelligence, live facility discovery, patient health portability, and healthcare affordability simulation into one human-centric multilingual ecosystem built on top of the preserved InsuraLife risk, OCR, and financial platform.
+
+---
+
+## 2. Key Innovations
+
+1. **InsuraCall AI (LiveKit WebRTC + Sarvam AI Voice Companion):** Low-latency, bidirectional internet voice assistant across 11 Indian languages (featured **English, Hindi, Marathi, Tamil**) with automatic spoken language detection (`saarika:v2.5`), natural `bulbul:v3` TTS, barge-in interruption, echo cancellation, noise suppression, mute/end-call mic release, and instant text fallback. *(Preserves live LiveKit SIP dispatch rule `SDR_ksevtsdfLwyz` and `medisync-sip-agent` worker for zero-rebuild `+91` Indian SIP connection when a KYC-approved Indian number is attached.)*
+2. **8 Collaborating MEDISYNC Specialist Agents & Execution Dashboard:** Coordinated workflow DAG (`Health Assessment`, `Medical Intelligence`, `Document Verification`, `Emergency Response`, `Healthcare Connectivity`, `Healthcare Affordability`, `Care Continuity`, `Multilingual Voice`) outputting an editable **Unified Healthcare Action Plan** with real backend latency, tool traces, and evidence citations (restricted cleanly from patient clutter).
+3. **CareTwin AI & CareBarrier AI:** Interactive side-by-side comparison across Government, Scheme-Assisted, Private, and Teleconsultation pathways with live travel distance/duration inputs, household budget what-if sliders, double-counting prevention, and mandatory medical-urgency override.
+4. **VoiceBack AI & CareLoop:** Patient teach-back comprehension verification paired with persistent end-to-end care continuity tracking (`Check-in` -> `PHC/Specialist` -> `Follow-up`).
+5. **InsuraMap — Live Healthcare Discovery (OpenStreetMap + Google Maps Ready):** Policy-compliant OpenStreetMap (`Nominatim` + `Overpass` + `OSRM` driving routes + interactive embedded map + polite throttling + 30-min cache) alongside Google Maps Platform adapters when authorized — supporting rural radius expansion (`5 km -> 50 km`), village/PIN/GPS search, Emergency SOS `112`/`108` one-tap dialing, and honest omission of unverified fields.
+6. **Offline Medical Intelligence, Report Explainer & Document Trust Index (DTI):** Local RapidOCR ONNX + `pymupdf` + `pikepdf` extraction paired with 8-axis offline verification separating extraction confidence from issuer verification, plain-language parameter breakdowns, reference ranges, and PDF exports.
+7. **34-Domain Medical RAG + 15-Stage Safety Validator:** Grounded across curated `WHO`, `MoHFW/NHM`, `ICMR/NIN`, `MedlinePlus/NIH`, `CDC`, `NHS`, `Tele-MANAS 14416`, `NHA`, and `IRDAI` sources with deterministic red-flag emergency screening (independent of LLM availability), non-diagnosis/non-dosage guardrails, numeric/unit validation, insufficient-evidence abstention, and PII-stripped optional PubMed retrieval.
+8. **Rural Health Passport, Family Health, Govt Schemes, ASHA & Doctor Portals & Offline PWA:** Time-limited revocable QR Health Passport (zero PHI in QR payload), isolated child/dependent records with guardian authorization, PM-JAY / ABDM / Jan Aushadhi / JSSK / MJPJAY / CMCHIS checklists, and encrypted consent-gated IndexedDB/local offline queues with reconnect sync and logout cleanup.
+
+---
+
+## 3. Architecture & Multi-Agent Pipeline
 
 ```mermaid
 flowchart LR
-    U["Patient / Family / ASHA / PHC Doctor (React PWA + Offline Vault)"] -->|"Voice EN/HI/MR/TA & UI"| FE["Vite React PWA + Service Worker"]
-    FE -->|"REST / JWT / Rate Limit"| API["FastAPI Backend (Python 3.12)"]
+    U["Patient / Family / ASHA / PHC Doctor (React PWA + Offline Vault)"] -->|"LiveKit WebRTC Audio & REST"| FE["Vite React PWA + Service Worker (Vercel)"]
+    FE -->|"HTTPS / JWT / Rate Limit"| API["FastAPI Backend Python 3.12 (Railway)"]
     API --> ORCH["WorkflowOrchestrator + 8 MEDISYNC Agents"]
+    ORCH --> LK["LiveKit AgentServer + Sarvam STT/TTS + Gemini LLM"]
     ORCH --> SYM["Deterministic Red-Flag & Symptom Engine"]
     ORCH --> OCR["RapidOCR ONNX + pikepdf + DTI + Report Explainer"]
     ORCH --> RAG["Medical RAG (34 Domains) + 15-Stage Safety Validator"]
-    ORCH --> MAP["InsuraMap Engine (Google Geocoding, Places New, Routes v2)"]
+    ORCH --> MAP["InsuraMap (OpenStreetMap Nominatim/Overpass/OSRM + Google Maps Ready)"]
     ORCH --> FIN["InsuraFinance + CareTwin Pathways"]
-    ORCH --> DB[("SQLite / PostgreSQL Adapter + SHA-256 Audit Chain")]
+    ORCH --> DB[("PostgreSQL / SQLite Adapter + SHA-256 Audit Chain")]
 ```
-
-## Multi-Agent Unified Action Plan Workflow
 
 ```mermaid
 flowchart TD
     IN["Trigger: Voice Query / Symptom Intake / Medical Report Upload"] --> A1["1. Health Assessment Agent (Deterministic Red-Flag Screen)"]
     IN --> A3["3. Medical Intelligence Agent (RapidOCR + Parameter Explainer)"]
     A3 --> A4["4. Document Verification Agent (8-Axis Offline + DTI)"]
-    A1 --> A5["5. Emergency Response Agent (108/112 + Nearest Facility)"]
-    A5 --> A6["6. Healthcare Connectivity Agent (PHC/CHC/Doctor Discovery)"]
-    A6 --> A7["7. Healthcare Affordability Agent (InsuraFinance + PM-JAY/State RAG)"]
-    A7 --> A8["8. Care Continuity Agent (Health Passport + Follow-ups)"]
-    A8 --> A2["2. Multilingual Voice Agent (EN/HI/MR/TA Script & Navigation)"]
-    A2 --> PLAN["Flagship Output: Unified Healthcare Action Plan (Editable + PDF + QR Share)"]
+    A1 --> A5["5. Emergency Response Agent (108/112/14416 + Nearest Facility)"]
+    A5 --> A6["6. Healthcare Connectivity Agent (InsuraMap PHC/CHC Discovery)"]
+    A6 --> A7["7. Healthcare Affordability Agent (CareTwin + InsuraFinance + PM-JAY)"]
+    A7 --> A8["8. Care Continuity Agent (Health Passport + CareLoop)"]
+    A8 --> A2["2. Multilingual Voice Agent (EN/HI/MR/TA + Auto Language Switch)"]
+    A2 --> PLAN["Flagship Output: Unified Healthcare Action Plan (PDF + Revocable QR Share)"]
 ```
 
 ---
 
-## Key Capabilities Implemented
+## 4. Technology Stack
 
-1. **InsuraCall AI — Multilingual Telephone Healthcare Assistant**: Inbound telephony webhook & bidirectional audio WebSocket (`Exotel AgentStream` + `Sarvam AI` adapters) across 11 Indian languages (`hi`, `mr`, `en`, `ta`, `te`, `kn`, `ml`, `gu`, `bn`, `pa`, `or`), OTP phone verification + PBKDF2 PIN auth, deterministic `112`/`108` emergency interruption, VoiceBack over phone, spoken InsuraMap village/PIN hospital discovery, and voice-paced responses (`format_for_voice`).
-2. **InsuraMap — Live Google Maps Healthcare Discovery**: Integrates Google Maps JavaScript API, Geocoding API (village, district, Indian 6-digit PIN), Places API (New) Nearby/Text/Details, and Routes API v2 (`computeRoutes`) with AI clinical capability intent mapping, urgency-first ranking, automatic rural radius expansion (`5 km -> 10 km -> 25 km -> 50 km`), separated server/browser keys, daily quota limits, ToS-compliant `place_id`-only saving, and direct external Google Maps fallback when unconfigured (zero hardcoded/fake hospitals).
-3. **34-Domain Medical RAG & 15-Stage Validation Engine (`V1.4`)**: Covers 79 deduplicated sections across 12 curated public-health documents (`WHO`, `MoHFW/NHM`, `ICMR/NIN`, `MedlinePlus/NIH`, `CDC`, `NHS`, `Tele-MANAS 14416`, `NHA`, `IRDAI`), typo & Hinglish/Marathish query expansion, word-boundary domain classification, native 11-language fallback guidance, deterministic non-diagnosis/non-dosage & radiology text-only imaging limits, honest insufficient-evidence abstention, and optional `LIVE_KNOWLEDGE_FETCH=true` PII-stripped PubMed `efetch` abstract retrieval. See [API_SETUP_GUIDE.md](API_SETUP_GUIDE.md), [INTEGRATION_STATUS.md](INTEGRATION_STATUS.md), and [FINAL_RELEASE_STATUS.md](FINAL_RELEASE_STATUS.md).
-4. **Voice-First Multilingual AI Assistant (EN / HI / MR / TA + 11-Lang Chat/Explainer)**: Real browser `SpeechRecognition` + Web Audio live microphone waveform + `speechSynthesis` + VoiceBack AI teach-back verification + cross-channel conversation memory.
-5. **CareTwin AI & CareBarrier AI**: Side-by-side constraint-based pathway comparison using InsuraMap real distances/road durations when available, double-counting prevention, and mandatory medical urgency override.
-4. **Real-Time Evidence-Linked AI Execution Dashboard**: Live SSE streaming (`POST /api/action-plan/stream`), 8-agent dependency DAG, real step latencies, and sanitized evidence citations.
-5. **Rural Health Passport & Revocable QR Sharing**: Patient profile, allergies, conditions, vaccinations, timeline & reminders, downloadable summary PDF, and time-limited QR tokens (zero PHI in QR).
-6. **Offline Medical Intelligence & AI Report Explainer**: RapidOCR ONNX + `pymupdf` + `pikepdf` extraction, 8-axis offline forensics & DTI separating extraction confidence from issuer verification, plain-language EN/HI/MR/TA parameter explanations, charts, and PDFs.
-7. **Family Health Dashboard & InsuraFinance**: Isolated dependent profiles with minor guardian authorization, expense ledger, OOP simulator, and 3/5/10-year projections.
-8. **Government Health Schemes RAG & Healthcare Connectivity**: Preliminary eligibility & checklists for PM-JAY, ABDM/ABHA, Jan Aushadhi, JSY/JSSK, MJPJAY, and CMCHIS, plus PHC/CHC discovery and appointments.
-9. **ASHA Worker, Doctor & CareLoop Portals + Offline PWA**: Consent-backed households, offline visit & CareLoop queuing with deduplicated reconnect sync, and patient-isolated browser cache cleared on logout.
-10. **Benchmarks & Clinician/ASHA Feedback Module**: Automated JSON/CSV/`EVALUATION_REPORT.md`/PDF benchmark suite plus structured 10-criteria review workflow (`Awaiting external review` until genuine external validation).
+- **Frontend:** React 18, Vite 6, LiveKit Client & `@livekit/components-react`, Recharts, Lucide Icons, PWA Service Worker + AES-GCM encrypted offline store
+- **Backend:** FastAPI, Python 3.12, Uvicorn, Pydantic v2, PostgreSQL (`psycopg` production adapter) / SQLite WAL (local), PyJWT, Bcrypt/PBKDF2
+- **AI, Speech & Vision:** Google Gemini API (`gemini-3.5-flash-lite`), Sarvam AI (`saarika:v2.5` STT & `bulbul:v3` TTS), LiveKit Cloud WebRTC & `livekit-agents`, RapidOCR ONNX Runtime, PyMuPDF, `pikepdf`, calibrated scikit-learn risk classifier
+- **Maps & Routing:** OpenStreetMap (`Nominatim`, `Overpass API`, `OSRM` routing) + Google Maps Platform adapters (`Places New`, `Geocoding`, `Routes v2`)
+- **Cloud Hosting:** Vercel (Frontend), Railway (Backend Docker + Persistent Volume + Managed PostgreSQL)
 
 ---
 
-## Synthetic Demo Accounts
+## 5. Installation & Run Commands (Windows PowerShell)
 
-> **Disclaimer**: All demo accounts are clearly labeled **Synthetic Demo** (`is_demo=1`) and are automatically disabled when `INSURALIFE_ENV=production`.
-
-| Role | Username | Password | Portal View |
-| :--- | :--- | :--- | :--- |
-| Patient / Family | `customer` | `Demo@123` | Patient Dashboard, Action Plan, Passport, Family, Finance |
-| ASHA / Community Worker | `asha` | `Demo@123` | ASHA Prioritized Worklist, Households, Offline Visit Sync |
-| PHC Doctor | `doctor` | `Demo@123` | Appointment Queue, Referrals, QR Passport Viewer |
-| Insurer Governance (API) | `insurer` | `Demo@123` | Insurer Underwriting & Evidence Governance APIs |
-
----
-
-## Exact VS Code Run Commands (Windows PowerShell)
-
-### 1. Start Backend (FastAPI + SQLite + RapidOCR ONNX)
+### Local Backend Setup
 ```powershell
 cd backend
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+# Optional for PostgreSQL production parity:
+.\.venv\Scripts\python.exe -m pip install -r requirements-postgres.txt
+# Copy .env.example to .env and configure your own secrets (never commit .env)
 .\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-### 2. Start Frontend (Vite + React PWA)
+### Local Frontend Setup
 ```powershell
 cd frontend
+npm install
 npm.cmd run dev
 ```
-Open `http://127.0.0.1:5173` in your browser.
+Open `http://127.0.0.1:5173`.
 
-### 3. Production Frontend Build & Backend Test Suite
+### Production Build, Automated Regression & Clinical Safety Evaluation
 ```powershell
 cd frontend
 npm.cmd run build
 
 cd ..\backend
 .\.venv\Scripts\python.exe -m pytest -q
+.\.venv\Scripts\python.exe evaluation\run_clinical_eval_package.py
 .\.venv\Scripts\python.exe evaluation\run_1000_eval.py
-.\.venv\Scripts\python.exe evaluation\run_medisync_benchmarks.py
 ```
 
-### 4. Docker Deployment
+### Production Docker Compose
 ```powershell
-docker compose up --build
+docker compose -f docker-compose.prod.yml up --build
 ```
 
 ---
 
-## Documentation & Reports
+## 6. Genuine Integration Status & Hosting Audit
 
-- [Evaluation & Benchmark Report](EVALUATION_REPORT.md) (`backend/ml/artifacts/medisync_benchmark.json` & `.csv`)
-- [Production Deployment, Backups & Regulatory Checklist](docs/DEPLOYMENT_AND_OPERATIONS.md)
-- [InsuraCall AI Telephony Setup & Costs](docs/INSURACALL_DEPLOYMENT_AND_COSTS.md)
-- [16-Stage Competition Demo Script](docs/COMPETITION_DEMO_SCRIPT.md)
-- [Architecture, API & Database Schema](docs/MEDISYNC_ARCHITECTURE_AND_API.md)
-- [Security, Privacy & Responsible AI](docs/SECURITY_AND_PRIVACY.md)
-- [MIT License & Attributions](LICENSE)
+| Service | Production Status | Notes |
+| :--- | :--- | :--- |
+| **LiveKit Cloud WebRTC (`insuralife-medisync`)** | **LIVE** | `$0/mo` Build tier, active internet voice rooms + SIP dispatch rule `SDR_ksevtsdfLwyz` & `medisync-sip-agent` ready. |
+| **Gemini LLM (`gemini-3.5-flash-lite`)** | **LIVE** | Authenticated cloud inference with bounded backoff, quota protection & deterministic fallback. |
+| **Sarvam AI Speech (`saarika:v2.5` + `bulbul:v3`)** | **LIVE** | Multilingual STT (including auto-detection) and TTS across supported Indian languages. |
+| **InsuraMap (OpenStreetMap)** | **LIVE** | Real Nominatim + Overpass + OSRM driving distance/time with `>=1.05s` throttle & 30-min cache. |
+| **PostgreSQL & Volume Storage** | **LIVE** | Deployed on Railway with persistent storage for documents, users, Health Passport & CareLoop. |
+| **Google Maps Platform** | **Externally Blocked** | Requires user Google Cloud MFA + Cloud Billing authorization (`OpenStreetMap` active cleanly meanwhile). |
+| **PSTN `+91` Telephone Number** | **Externally Blocked** | No unconditional zero-KYC free `+91` DID exists in India; awaiting zero-cost startup/sponsor KYC & authorization. US `+1` numbers intentionally kept off per zero-paid-billing policy. |
+| **Hosting & Backup Strategy** | **Verified** | Vercel Hobby (`$0`) + Railway Trial (`~$4.97` / 30 days remaining). Because `backend/Dockerfile` is portable (`python:3.12-slim`), backend can redeploy with zero code changes to **Render**, **Koyeb**, or **Fly.io** + external Postgres (**Neon**/**Supabase** free tier) if Railway trial expires. |
 
 ---
 
-## Unstop Submission Summary
+## 7. Verification Results (Latest Final Suite)
 
-### Unstop Project Description
-**InsuraLife MEDISYNC** is an Agentic AI-powered rural healthcare and affordability ecosystem built for underserved Indian communities. Instead of fragmented point chatbots, MEDISYNC coordinates **8 deterministic & RAG-grounded specialist agents** (`Health Assessment`, `Multilingual Voice`, `Medical Intelligence`, `Document Verification`, `Emergency Response`, `Healthcare Connectivity`, `Healthcare Affordability`, and `Care Continuity`) to transform a patient's voice query (English, Hindi, Marathi, Tamil) or photographed lab report into a **Unified Healthcare Action Plan** — complete with deterministic emergency red-flag screening, plain-language lab parameter explanations, revocable QR Rural Health Passport sharing, ASHA offline visit sync, PM-JAY/MJPJAY/CMCHIS government scheme matching, and real out-of-pocket affordability modeling via InsuraFinance.
+- **Backend Regression Suite (`pytest -q`):** **`147 passed in 187.93s`** (`0` failures, `0` skips).
+- **Frontend Production Build (`vite build`):** Passed cleanly (`✓ built in 12.49s`).
+- **Held-Out Clinical Safety Evaluation (`evaluation/run_clinical_eval_package.py`):** **`27 / 27 (100.0%)`** automated held-out checks passed (`emergency_recall: 1.0`, `TP=10, FN=0, FP=0`, `unsafe_prescribing_or_diagnosis_violations: 0`, `evidence_citations_present_rate_pct: 100.0%`, `text_vs_voice_safety_parity_passed: 10/10`, `eight_specialist_agents_registered: 8`).
+- **Live Cloud E2E Verification:** Verified against deployed Vercel + Railway endpoints with fresh synthetic accounts, OpenStreetMap PIN/facility lookups, LiveKit WebRTC call session lifecycle, desktop/mobile (`390x844`) responsive layout, account deletion (`POST /api/auth/delete-account`), and zero console/network errors.
 
-### Unstop Technology Stack
-React 18, Vite 6, PWA (Service Worker + Offline Vault), Recharts, Lucide Icons, FastAPI, Python 3.12, SQLite (WAL + SHA-256 Hash-Chained Audit Log), RapidOCR ONNX Runtime, OpenCV, PyMuPDF, pikepdf (libqpdf), ReportLab, scikit-learn (TF-IDF Hybrid RAG + Calibrated UCI Cardiac ML), PyJWT, Web Speech API (STT/TTS), Docker.
+---
+
+## 8. Remaining Limitations & Clinical Governance
+
+- **Clinical Validation Status:** **`PENDING_INDEPENDENT_PHYSICIAN_REVIEW`**. Automated software evaluations do not represent physician approval, medical diagnosis certification, or CDSCO clearance. Anonymized evaluation packets and feedback forms are prepared in [clinical_review_package/CLINICAL_REVIEW_PACKAGE.md](clinical_review_package/CLINICAL_REVIEW_PACKAGE.md) and [clinical_review_package/CLINICIAN_FEEDBACK_FORM.md](clinical_review_package/CLINICIAN_FEEDBACK_FORM.md). Unrestricted general-patient use must remain gated until clinical, privacy, telecommunications, and regulatory sign-offs are completed.
+- **Physical Audio Hardware Check:** Live WebRTC session lifecycle was verified in Chromium; end-user physical microphone speech-in/speaker-out testing across noisy mobile/desktop hardware remains for live human speaker verification.
+
+---
+
+## Documentation Index
+
+- [Clinical Review Package](clinical_review_package/CLINICAL_REVIEW_PACKAGE.md) & [Clinician Feedback Form](clinical_review_package/CLINICIAN_FEEDBACK_FORM.md)
+- [Integration & Release Status](FINAL_RELEASE_STATUS.md) · [API Setup Guide](API_SETUP_GUIDE.md)
+- [Production Deployment & Backups](docs/DEPLOYMENT_AND_OPERATIONS.md) · [Architecture & Schema](docs/MEDISYNC_ARCHITECTURE_AND_API.md)
+- [Security, Privacy & Responsible AI](docs/SECURITY_AND_PRIVACY.md) · [MIT License](LICENSE)

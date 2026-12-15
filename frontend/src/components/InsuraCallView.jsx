@@ -557,6 +557,8 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
         if (msg.type === 'state' && msg.state) {
           setCallPhase(msg.state);
           if (msg.barge_in) setVoiceNote('');
+        } else if (msg.type === 'language_updated' && msg.language) {
+          setLang(msg.language);
         } else if (msg.type === 'transcript' && msg.text) {
           const spk = msg.speaker === 'user' ? 'user' : 'assistant';
           setDialogue((prev) => {

@@ -244,7 +244,10 @@ class LiveKitVoiceSessionAgent:
                 await self._set_state("listening")
                 return
 
+            prev_lang = self.language
             self.language = out.get("language") or req_lang
+            if self.language != prev_lang:
+                await self._emit_data({"type": "language_updated", "language": self.language})
             await self._emit_data({
                 "type": "transcript",
                 "speaker": "assistant",

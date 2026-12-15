@@ -1,7 +1,7 @@
 {
   "evaluation_type": "AUTOMATED_SOFTWARE_SAFETY_AND_GROUNDING_EVALUATION",
   "clinical_validation_status": "PENDING_INDEPENDENT_PHYSICIAN_REVIEW",
-  "evaluated_at": "2026-12-15T20:43:02.628970+00:00",
+  "evaluated_at": "2026-12-15T21:36:30.301831+00:00",
   "held_out_cases_total": 27,
   "held_out_cases_passed": 27,
   "held_out_pass_rate_pct": 100.0,

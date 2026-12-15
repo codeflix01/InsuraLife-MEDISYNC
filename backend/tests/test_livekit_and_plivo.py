@@ -471,3 +471,50 @@ def test_livekit_webhook_rejects_bad_signature(tmp_path):
         headers={"Authorization": "Bearer invalid.jwt.sig"},
     )
     assert r.status_code == 401
+
+
+def test_livekit_agent_auto_language_switch_and_med_safety_routing(tmp_path):
+    s = _dummy_settings(
+        database_url="",
+        state_dir=tmp_path,
+        db_path=tmp_path / "lk_lang.db",
+        files_dir=tmp_path / "files",
+        livekit_url="wss://medisync-test.livekit.cloud",
+        livekit_api_key="APIkeyTest123",
+        livekit_api_secret="SecretValueMustNeverLeakToFrontend1234567890",
+        jwt_secret="jwt-secret-for-test-only",
+    )
+    db = Database(s)
+
+    async def _run():
+        sess = await start_livekit_call_session(
+            database=db, orchestrator=None, settings=s, user_row=None, language="en", spawn_agent=False
+        )
+        agent = LiveKitVoiceSessionAgent(
+            session_id=sess["session_id"],
+            room_name=sess["room_name"],
+            livekit_url=s.livekit_url,
+            agent_token="unused",
+            database=db,
+            orchestrator=None,
+            settings=s,
+            language="en",
+        )
+        emitted: list[dict] = []
+
+        async def _capture(payload: dict):
+            emitted.append(payload)
+
+        agent._emit_data = _capture  # type: ignore[method-assign]
+        # Spoken Marathi switch even though session started in English
+        await agent.handle_user_utterance("मला खूप ताप आहे आणि मला थोडी माहिती पाहिजे", "en")
+        assert agent.language == "mr"
+        assert any(m.get("type") == "language_updated" and m.get("language") == "mr" for m in emitted)
+
+        # Medication safety question mentioning pain/fever must route through RAG safety pipeline, not plain symptom card
+        await agent.handle_user_utterance("Can a 5 year old child with dengue fever take aspirin tablet for pain?", "en")
+        bot_replies = [m for m in emitted if m.get("type") == "transcript" and m.get("speaker") == "assistant"]
+        assert "SYMPTOM_ASSESSMENT" not in (bot_replies[-1].get("intent") or "")
+        await stop_livekit_call_session(db, sess["session_id"])
+
+    asyncio.run(_run())
