@@ -66,6 +66,8 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
   const [voiceNote, setVoiceNote] = useState('');
   const [convId, setConvId] = useState(null);
   const [dialogue, setDialogue] = useState([]);
+  const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
+  const [failedTurn, setFailedTurn] = useState(null);
 
   // Optional record-linking (Phone + OTP + PIN) collapsed by default
   const [showLinking, setShowLinking] = useState(false);
@@ -86,10 +88,28 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
   const callActiveRef = useRef(false);
   const handsFreeRef = useRef(true);
   const mutedRef = useRef(false);
+  const isSpeakingRef = useRef(false);
+  const resumeTimerRef = useRef(null);
 
   useEffect(() => { callActiveRef.current = callActive; }, [callActive]);
   useEffect(() => { handsFreeRef.current = handsFree; }, [handsFree]);
   useEffect(() => { mutedRef.current = muted; }, [muted]);
+  useEffect(() => {
+    const onOff = () => {
+      setIsOffline(true);
+      setVoiceNote('Internet connection lost. Wait for signal or type once reconnected.');
+    };
+    const onOn = () => {
+      setIsOffline(false);
+      setVoiceNote((prev) => (prev?.includes('connection') ? 'Connection restored — ready to continue.' : prev));
+    };
+    window.addEventListener('offline', onOff);
+    window.addEventListener('online', onOn);
+    return () => {
+      window.removeEventListener('offline', onOff);
+      window.removeEventListener('online', onOn);
+    };
+  }, []);
 
   const loadAll = async () => {
     try {
@@ -117,7 +137,9 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
     loadAll();
     return () => {
       callActiveRef.current = false;
-      try { recRef.current?.stop(); } catch {}
+      isSpeakingRef.current = false;
+      if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+      try { recRef.current?.abort ? recRef.current.abort() : recRef.current?.stop(); } catch {}
       try { window.speechSynthesis?.cancel(); } catch {}
       stopWaveform();
     };
@@ -162,26 +184,40 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
     }
   };
 
+  const stopListeningSilently = () => {
+    try { recRef.current?.abort ? recRef.current.abort() : recRef.current?.stop(); } catch {}
+    stopWaveform();
+  };
+
   const stopSpeaking = () => {
+    isSpeakingRef.current = false;
+    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
     try { window.speechSynthesis?.cancel(); } catch {}
     if (callPhase === 'speaking') setCallPhase('idle');
   };
 
   const listenOnce = (targetLang = lang) => {
     if (!callActiveRef.current) return;
+    if (isSpeakingRef.current) {
+      stopSpeaking();
+    }
     const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
     if (!SpeechRec) {
       setCallPhase('idle');
       setVoiceNote('Live speech recognition is unavailable in this browser. You can type below anytime.');
       return;
     }
-    try { recRef.current?.stop(); } catch {}
+    stopListeningSilently();
     const meta = ALL_LANGS.find((l) => l.code === targetLang) || currentLangMeta;
     const rec = new SpeechRec();
     rec.lang = meta.bcp47;
     rec.continuous = false;
     rec.interimResults = true;
     rec.onstart = () => {
+      if (isSpeakingRef.current) {
+        stopListeningSilently();
+        return;
+      }
       setCallPhase('listening');
       setVoiceNote('');
       startWaveform();
@@ -225,9 +261,13 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
   };
 
   const speakReply = (text, replyLang, resumeListening = true) => {
+    // Prevent microphone from capturing the assistant's own spoken audio
+    stopListeningSilently();
+    if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
     if (mutedRef.current || !text || !window.speechSynthesis) {
+      isSpeakingRef.current = false;
       if (resumeListening && callActiveRef.current && handsFreeRef.current && speechRecAvailable) {
-        listenOnce(replyLang || lang);
+        resumeTimerRef.current = setTimeout(() => listenOnce(replyLang || lang), 260);
       } else {
         setCallPhase('idle');
       }
@@ -243,18 +283,29 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
         voices.find((v) => v.lang?.toLowerCase().startsWith(meta.bcp47.toLowerCase())) ||
         voices.find((v) => v.lang?.toLowerCase().startsWith(meta.code));
       if (exact) u.voice = exact;
-      u.onstart = () => setCallPhase('speaking');
-      u.onend = () => {
+      u.onstart = () => {
+        isSpeakingRef.current = true;
+        stopListeningSilently();
+        setCallPhase('speaking');
+      };
+      const finishPlayback = () => {
+        isSpeakingRef.current = false;
         if (resumeListening && callActiveRef.current && handsFreeRef.current && speechRecAvailable) {
-          listenOnce(replyLang || lang);
+          resumeTimerRef.current = setTimeout(() => listenOnce(replyLang || lang), 280);
         } else {
           setCallPhase('idle');
         }
       };
-      u.onerror = () => setCallPhase('idle');
+      u.onend = finishPlayback;
+      u.onerror = () => {
+        isSpeakingRef.current = false;
+        setCallPhase('idle');
+      };
+      isSpeakingRef.current = true;
       setCallPhase('speaking');
       window.speechSynthesis.speak(u);
     } catch {
+      isSpeakingRef.current = false;
       setCallPhase('idle');
     }
   };
@@ -263,15 +314,20 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
     const clean = (text || '').trim();
     if (!clean) return;
     stopSpeaking();
+    stopListeningSilently();
+    setFailedTurn(null);
     setLiveTranscript('');
     setTypedTurn('');
     setDialogue((prev) => [...prev, { speaker: 'user', text: clean, lang: selectedLang }]);
     setCallPhase('thinking');
+    const ctrl = new AbortController();
+    const tmo = setTimeout(() => ctrl.abort(), 20000);
     try {
       const out = await request(
         '/api/chat',
         {
           method: 'POST',
+          signal: ctrl.signal,
           body: JSON.stringify({
             question: clean,
             language: selectedLang,
@@ -294,8 +350,28 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
       ]);
       speakReply(out.answer, out.language || selectedLang, true);
     } catch (e) {
-      setVoiceNote(e.message || 'Voice connection lost. Check internet or try again.');
+      setFailedTurn({ text: clean, lang: selectedLang });
+      setVoiceNote(
+        isOffline
+          ? 'You appear to be offline. Reconnect and tap Retry to continue.'
+          : e?.name === 'AbortError'
+          ? 'Response timed out over a slow network. Tap Retry below.'
+          : e.message || 'Voice turn failed. Tap Retry or try again.'
+      );
       setCallPhase('idle');
+    } finally {
+      clearTimeout(tmo);
+    }
+  };
+
+  const switchActiveLang = (nextLang) => {
+    setLang(nextLang);
+    if (callActiveRef.current) {
+      stopSpeaking();
+      stopListeningSilently();
+      if (speechRecAvailable) {
+        resumeTimerRef.current = setTimeout(() => listenOnce(nextLang), 180);
+      }
     }
   };
 
@@ -442,6 +518,18 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
           </>
         ) : (
           <div className="stack-lg" style={{ gap: 14, textAlign: 'left', marginTop: 8 }}>
+            <div className="lang-pill-group" role="radiogroup" aria-label="Switch active call language" style={{ marginBottom: 4 }}>
+              {PRIMARY_LANGS.map((l) => (
+                <button
+                  key={l.code}
+                  type="button"
+                  className={'lang-pill-btn ' + (lang === l.code ? 'active' : '')}
+                  onClick={() => switchActiveLang(l.code)}
+                >
+                  {l.label.split(' ')[0]}
+                </button>
+              ))}
+            </div>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
               <span className={'badge ' + (callPhase === 'listening' ? 'good' : callPhase === 'thinking' ? 'warn' : 'info')}>
                 {callPhase === 'listening'
@@ -506,7 +594,21 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
               </div>
             )}
 
-            {voiceNote && <p className="small muted" style={{ margin: 0 }}>{voiceNote}</p>}
+            {voiceNote && (
+              <div className="subbox" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <span className="small muted">{voiceNote}</span>
+                {failedTurn && (
+                  <button
+                    type="button"
+                    className="btn secondary"
+                    style={{ padding: '4px 10px', fontSize: 12 }}
+                    onClick={() => handleUserUtterance(failedTurn.text, failedTurn.lang)}
+                  >
+                    Retry
+                  </button>
+                )}
+              </div>
+            )}
 
             <div className="doclist" style={{ maxHeight: 260, overflowY: 'auto' }}>
               {dialogue.map((d, i) => (

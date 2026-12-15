@@ -2333,6 +2333,7 @@ export default function App() {
   if (!session) return <Login onLogin={login} />;
 
   const role = identity?.role || 'customer';
+  const isStaffOrAdmin = ['asha', 'doctor', 'insurer'].includes(role) || Boolean(identity?.is_demo);
   const menuGroups =
     role === 'asha'
       ? [
@@ -2824,17 +2825,29 @@ export default function App() {
                 </div>
               </div>
 
+              {(isStaffOrAdmin || role !== 'customer') && (
+                <div className="panel">
+                  <h3>Care Portals</h3>
+                  <div className="more-grid">
+                    {(role === 'asha' || isStaffOrAdmin) && (
+                      <button type="button" className="more-tile" onClick={() => setView('asha')}>
+                        <div className="essential-icon teal"><Users size={19} /></div>
+                        <div><b>ASHA Worker Portal</b><span>Community visits &amp; household follow-ups</span></div>
+                      </button>
+                    )}
+                    {(role === 'doctor' || isStaffOrAdmin) && (
+                      <button type="button" className="more-tile" onClick={() => setView('doctor')}>
+                        <div className="essential-icon peach"><Stethoscope size={19} /></div>
+                        <div><b>Doctor Portal</b><span>Consultation queue &amp; shared records</span></div>
+                      </button>
+                    )}
+                  </div>
+                </div>
+              )}
+
               <div className="panel">
-                <h3>Care Portals &amp; Account</h3>
+                <h3>Account &amp; Support</h3>
                 <div className="more-grid">
-                  <button type="button" className="more-tile" onClick={() => setView('asha')}>
-                    <div className="essential-icon teal"><Users size={19} /></div>
-                    <div><b>ASHA Worker Portal</b><span>Community visits &amp; household follow-ups</span></div>
-                  </button>
-                  <button type="button" className="more-tile" onClick={() => setView('doctor')}>
-                    <div className="essential-icon peach"><Stethoscope size={19} /></div>
-                    <div><b>Doctor Portal</b><span>Consultation queue &amp; shared records</span></div>
-                  </button>
                   <button type="button" className="more-tile" onClick={() => setView('personal')}>
                     <div className="essential-icon teal"><User size={19} /></div>
                     <div><b>Profile &amp; Policy Details</b><span>Personal &amp; existing coverage records</span></div>
@@ -2854,25 +2867,27 @@ export default function App() {
                 </div>
               </div>
 
-              <details className="panel" open={showAdvancedMore} onToggle={(e) => setShowAdvancedMore(e.currentTarget.open)}>
-                <summary style={{ cursor: 'pointer', fontWeight: 700 }}>
-                  Advanced &amp; Clinical Quality Tools
-                </summary>
-                <div className="more-grid" style={{ marginTop: 14 }}>
-                  <button type="button" className="more-tile" onClick={() => setView('agents')}>
-                    <div className="essential-icon teal"><Cpu size={19} /></div>
-                    <div><b>AI Execution &amp; Evidence Trace</b><span>Audit multi-agent calls &amp; citations</span></div>
-                  </button>
-                  <button type="button" className="more-tile" onClick={() => setView('benchmarks')}>
-                    <div className="essential-icon peach"><Award size={19} /></div>
-                    <div><b>Quality Benchmarks &amp; Feedback</b><span>Automated evaluation &amp; clinician review</span></div>
-                  </button>
-                  <button type="button" className="more-tile" onClick={() => setShowDiagnostics(true)}>
-                    <div className="essential-icon teal"><Server size={19} /></div>
-                    <div><b>System Diagnostics</b><span>Provider &amp; backend health status</span></div>
-                  </button>
-                </div>
-              </details>
+              {isStaffOrAdmin && (
+                <details className="panel" open={showAdvancedMore} onToggle={(e) => setShowAdvancedMore(e.currentTarget.open)}>
+                  <summary style={{ cursor: 'pointer', fontWeight: 700 }}>
+                    Authorized Clinical &amp; Technical Diagnostics
+                  </summary>
+                  <div className="more-grid" style={{ marginTop: 14 }}>
+                    <button type="button" className="more-tile" onClick={() => setView('agents')}>
+                      <div className="essential-icon teal"><Cpu size={19} /></div>
+                      <div><b>AI Execution &amp; Evidence Trace</b><span>Audit multi-agent calls &amp; citations</span></div>
+                    </button>
+                    <button type="button" className="more-tile" onClick={() => setView('benchmarks')}>
+                      <div className="essential-icon peach"><Award size={19} /></div>
+                      <div><b>Quality Benchmarks &amp; Feedback</b><span>Automated evaluation &amp; clinician review</span></div>
+                    </button>
+                    <button type="button" className="more-tile" onClick={() => setShowDiagnostics(true)}>
+                      <div className="essential-icon teal"><Server size={19} /></div>
+                      <div><b>System Diagnostics</b><span>Provider &amp; backend health status</span></div>
+                    </button>
+                  </div>
+                </details>
+              )}
             </div>
           )}
           {view === 'personal' && (

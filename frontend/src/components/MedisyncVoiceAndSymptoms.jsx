@@ -144,6 +144,10 @@ export default function MedisyncVoiceAndSymptoms({ token, userId, dash, busy, ru
 
   const speakText = (text, langCode = lang) => {
     if (muted || !text || !window.speechSynthesis) return;
+    // Prevent microphone from recording the assistant's own spoken playback
+    try { recRef.current?.abort ? recRef.current.abort() : recRef.current?.stop(); } catch {}
+    stopWaveform();
+    setListening(false);
     try {
       window.speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);

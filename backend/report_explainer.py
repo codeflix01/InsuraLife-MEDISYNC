@@ -144,7 +144,8 @@ def explain_medical_report(
 
         # Never fabricate reference ranges
         ref_display = ref_range if ref_range else "Not provided on original document"
-        hint_map = PARAMETER_PLAIN_HINTS.get(code, {})
+        hint_key = "HBA1C" if code in {"HBA1C", "GLYCOSYLATEDHAEMOGLOBIN", "GLYCATEDHEMOGLOBIN"} else code
+        hint_map = PARAMETER_PLAIN_HINTS.get(hint_key, {})
         plain = hint_map.get(lang) or hint_map.get("en") or (
             f"{name} was recorded as {val} {unit}".strip()
             + (f" (lab reference: {ref_range})." if ref_range else " (no lab reference range printed).")
