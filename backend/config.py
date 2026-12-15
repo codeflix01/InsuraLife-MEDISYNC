@@ -62,7 +62,7 @@ class Settings:
     google_maps_places_enabled: bool = True
     google_maps_daily_quota_limit: int = 500
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-2.0-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     live_knowledge_fetch: bool = False
 
 
@@ -147,6 +147,6 @@ def load_settings() -> Settings:
         google_maps_places_enabled=os.environ.get("GOOGLE_MAPS_PLACES_ENABLED", "true").strip().lower() in {"1", "true", "yes"},
         google_maps_daily_quota_limit=int(os.environ.get("GOOGLE_MAPS_DAILY_QUOTA_LIMIT", "500")),
         gemini_api_key=os.environ.get("GEMINI_API_KEY", "").strip(),
-        gemini_model=os.environ.get("GEMINI_MODEL", "gemini-2.0-flash").strip() or "gemini-2.0-flash",
+        gemini_model=os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite",
         live_knowledge_fetch=os.environ.get("LIVE_KNOWLEDGE_FETCH", "false").strip().lower() in {"1", "true", "yes"},
     )

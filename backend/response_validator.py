@@ -61,7 +61,7 @@ def detect_configured_llm_provider() -> dict[str, Any]:
     llm_key = os.getenv("LLM_API_KEY", "").strip()
     llm_model = os.getenv("LLM_MODEL", "").strip() or "gpt-4o-mini"
     gemini_key = os.getenv("GEMINI_API_KEY", "").strip()
-    gemini_model = os.getenv("GEMINI_MODEL", "gemini-2.0-flash").strip()
+    gemini_model = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
     ollama_model = os.getenv("OLLAMA_MODEL", "").strip()
     ollama_url = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").strip().rstrip("/")
 
@@ -126,7 +126,7 @@ def invoke_configured_llm(
                 data = json.load(resp)
             cands = data.get("candidates") or []
             parts = (((cands[0] if cands else {}).get("content") or {}).get("parts") or [])
-            txt = "".join(str(p.get("text", "")) for p in parts).strip()
+            txt = "".join(str(p.get("text", "")) for p in parts if not p.get("thought")).strip()
             if txt:
                 return txt, "live_llm_gemini_grounded", prov["model"], True
 

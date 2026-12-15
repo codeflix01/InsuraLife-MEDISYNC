@@ -90,6 +90,7 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
   const mutedRef = useRef(false);
   const isSpeakingRef = useRef(false);
   const resumeTimerRef = useRef(null);
+  const audioPlayerRef = useRef(null);
 
   useEffect(() => { callActiveRef.current = callActive; }, [callActive]);
   useEffect(() => { handsFreeRef.current = handsFree; }, [handsFree]);
@@ -140,6 +141,7 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
       isSpeakingRef.current = false;
       if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
       try { recRef.current?.abort ? recRef.current.abort() : recRef.current?.stop(); } catch {}
+      try { audioPlayerRef.current?.pause(); audioPlayerRef.current = null; } catch {}
       try { window.speechSynthesis?.cancel(); } catch {}
       stopWaveform();
     };
@@ -192,6 +194,7 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
   const stopSpeaking = () => {
     isSpeakingRef.current = false;
     if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
+    try { audioPlayerRef.current?.pause(); audioPlayerRef.current = null; } catch {}
     try { window.speechSynthesis?.cancel(); } catch {}
     if (callPhase === 'speaking') setCallPhase('idle');
   };
@@ -260,17 +263,53 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
     }
   };
 
-  const speakReply = (text, replyLang, resumeListening = true) => {
+  const speakReply = async (text, replyLang, resumeListening = true) => {
     // Prevent microphone from capturing the assistant's own spoken audio
     stopListeningSilently();
     if (resumeTimerRef.current) clearTimeout(resumeTimerRef.current);
-    if (mutedRef.current || !text || !window.speechSynthesis) {
+    try { audioPlayerRef.current?.pause(); audioPlayerRef.current = null; } catch {}
+    if (mutedRef.current || !text) {
       isSpeakingRef.current = false;
       if (resumeListening && callActiveRef.current && handsFreeRef.current && speechRecAvailable) {
         resumeTimerRef.current = setTimeout(() => listenOnce(replyLang || lang), 260);
       } else {
         setCallPhase('idle');
       }
+      return;
+    }
+
+    const finishPlayback = () => {
+      isSpeakingRef.current = false;
+      if (resumeListening && callActiveRef.current && handsFreeRef.current && speechRecAvailable) {
+        resumeTimerRef.current = setTimeout(() => listenOnce(replyLang || lang), 280);
+      } else {
+        setCallPhase('idle');
+      }
+    };
+
+    // Try Sarvam AI neural Indian voice first when online, seamlessly falling back to browser SpeechSynthesis
+    if (navigator.onLine) {
+      try {
+        isSpeakingRef.current = true;
+        setCallPhase('speaking');
+        const ttsRes = await request(
+          '/api/insuracall/tts',
+          { method: 'POST', body: JSON.stringify({ text: text.slice(0, 600), language: replyLang || lang, voice_gender: 'female' }) },
+          token
+        );
+        if (ttsRes?.available && ttsRes.audio_b64 && callActiveRef.current && !mutedRef.current) {
+          const aud = new Audio(`data:${ttsRes.content_type || 'audio/wav'};base64,${ttsRes.audio_b64}`);
+          audioPlayerRef.current = aud;
+          aud.onended = finishPlayback;
+          aud.onerror = finishPlayback;
+          await aud.play();
+          return;
+        }
+      } catch {}
+    }
+
+    if (!window.speechSynthesis) {
+      finishPlayback();
       return;
     }
     try {
@@ -287,14 +326,6 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
         isSpeakingRef.current = true;
         stopListeningSilently();
         setCallPhase('speaking');
-      };
-      const finishPlayback = () => {
-        isSpeakingRef.current = false;
-        if (resumeListening && callActiveRef.current && handsFreeRef.current && speechRecAvailable) {
-          resumeTimerRef.current = setTimeout(() => listenOnce(replyLang || lang), 280);
-        } else {
-          setCallPhase('idle');
-        }
       };
       u.onend = finishPlayback;
       u.onerror = () => {

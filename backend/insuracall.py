@@ -528,15 +528,17 @@ async def call_sarvam_stt_async(audio_b64: str, language: str, settings: Setting
         except Exception:
             pass
 
-        # Explicit non-streaming HTTP chunked fallback (never mislabeled as WSS continuous streaming)
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        # Explicit non-streaming HTTP multipart fallback (verified Sarvam v2.5/v3 format)
+        wav_bytes = base64.b64decode(wav_b64)
+        async with httpx.AsyncClient(timeout=12.0) as client:
             resp = await client.post(
                 "https://api.sarvam.ai/speech-to-text",
-                json={"audio": wav_b64, "language_code": lang_bcp, "model": "saarika:v2.5"},
+                files={"file": ("speech.wav", wav_bytes, "audio/wav")},
+                data={"language_code": lang_bcp, "model": "saarika:v2.5"},
                 headers={"api-subscription-key": settings.speech_api_key},
             )
             data = resp.json()
-        return str(data.get("transcript") or ""), "SARVAM_HTTP_EOU_FALLBACK_OK"
+        return str(data.get("transcript") or ""), ("SARVAM_HTTP_STT_OK" if resp.status_code < 400 else f"SARVAM_STT_HTTP_{resp.status_code}")
     except Exception as exc:
         return None, f"SARVAM_STT_ERROR:{str(exc)[:80]}"
 
@@ -547,7 +549,7 @@ async def call_sarvam_tts_async(text: str, language: str, voice_gender: str, set
         return None, "TTS_TEXT_ONLY_SPEECH_KEY_REQUIRED"
     try:
         lang_bcp = next((l["sarvam_code"] for l in INSURACALL_LANGUAGE_REGISTRY if l["code"] == language), "hi-IN")
-        speaker = "anushka" if voice_gender == "female" else "abhilash"
+        speaker = "priya" if voice_gender == "female" else "shubh"
         chunks = chunk_speech_for_tts(text, max_chars=450)
         if not chunks:
             return None, "TTS_EMPTY_TEXT"
@@ -558,7 +560,7 @@ async def call_sarvam_tts_async(text: str, language: str, voice_gender: str, set
                 batch = chunks[i : i + 3]
                 resp = await client.post(
                     "https://api.sarvam.ai/text-to-speech",
-                    json={"inputs": batch, "target_language_code": lang_bcp, "speaker": speaker, "model": "bulbul:v2"},
+                    json={"inputs": batch, "target_language_code": lang_bcp, "speaker": speaker, "model": "bulbul:v3"},
                     headers={"api-subscription-key": settings.speech_api_key},
                 )
                 data = resp.json()

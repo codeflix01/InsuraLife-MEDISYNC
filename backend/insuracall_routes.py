@@ -67,12 +67,25 @@ class VerifyCallerPinBody(BaseModel):
     pin: str = Field(min_length=4, max_length=6, pattern=r"^\d{4,6}$")
 
 
+class VoiceTtsBody(BaseModel):
+    text: str = Field(min_length=1, max_length=1200)
+    language: str = Field(default="hi", max_length=10)
+    voice_gender: str = Field(default="female", pattern=r"^(female|male)$")
+
+
 def build_insuracall_router(database, orchestrator, settings, user_from_token, build_dashboard_fn) -> APIRouter:
     router = APIRouter()
 
     @router.get("/api/insuracall/status")
     def insuracall_status():
         return get_insuracall_provider_status(settings)
+
+    @router.post("/api/insuracall/tts")
+    async def insuracall_web_tts(body: VoiceTtsBody, user: dict = Depends(user_from_token)):
+        audio_b64, st = await call_sarvam_tts_async(body.text, body.language, body.voice_gender, settings)
+        if not audio_b64:
+            return {"available": False, "status": st}
+        return {"available": True, "status": st, "content_type": "audio/wav", "audio_b64": audio_b64}
 
     @router.post("/api/insuracall/probe")
     async def insuracall_probe(user: dict = Depends(user_from_token)):
