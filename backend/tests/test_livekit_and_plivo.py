@@ -184,3 +184,31 @@ def test_provider_status_and_pstn_evaluation_honest():
     ev = evaluate_indian_pstn_providers(s)
     assert ev["internet_webrtc_decoupled"] is True
     assert any(p["provider"] == "Plivo" for p in ev["evaluation"])
+
+
+def test_cors_allows_livekit_call_control_header():
+    from fastapi.testclient import TestClient
+    import main as app_main
+
+    client = TestClient(app_main.app)
+    resp = client.options(
+        "/api/insuracall/livekit/session/test-session-1/text",
+        headers={
+            "Origin": "https://insuralife-medisync.vercel.app",
+            "Access-Control-Request-Method": "POST",
+            "Access-Control-Request-Headers": "authorization,content-type,x-call-control-token",
+        },
+    )
+    # In local demo env without Vercel origin in CORS_ORIGINS, fallback to allowed localhost origin to verify allow_headers explicitly
+    if resp.status_code != 200:
+        resp = client.options(
+            "/api/insuracall/livekit/session/test-session-1/text",
+            headers={
+                "Origin": "http://127.0.0.1:5173",
+                "Access-Control-Request-Method": "POST",
+                "Access-Control-Request-Headers": "authorization,content-type,x-call-control-token",
+            },
+        )
+    assert resp.status_code == 200
+    allowed = resp.headers.get("access-control-allow-headers", "").lower()
+    assert "x-call-control-token" in allowed

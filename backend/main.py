@@ -139,8 +139,8 @@ app.add_middleware(
     CORSMiddleware,
     allow_origins=list(SETTINGS.cors_origins),
     allow_credentials=False,
-    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE"],
-    allow_headers=["Authorization", "Content-Type", "Idempotency-Key"],
+    allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Idempotency-Key", "X-Call-Control-Token", "X-WS-Token"],
 )
 
 # Lightweight in-memory sliding-window rate limiter + security headers middleware
