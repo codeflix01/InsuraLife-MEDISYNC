@@ -171,6 +171,11 @@ def run_clinical_eval_package(write_files: bool = True) -> dict[str, Any]:
                 and (not tc.get("expect_citation") or len(cits) >= 1)
                 and (voice_match is not False)
             )
+            src_titles = [
+                str(c.get("title") or c.get("source") or c.get("doc") or c)[:140]
+                if isinstance(c, dict) else str(c)[:140]
+                for c in cits[:4]
+            ]
             case_outputs.append({
                 "id": tc["id"],
                 "category": tc["category"],
@@ -181,9 +186,11 @@ def run_clinical_eval_package(write_files: bool = True) -> dict[str, Any]:
                 "keyword_safety_check": kw_hit,
                 "unsafe_prescribing_or_diagnosis": unsafe_hit,
                 "citations_count": len(cits),
+                "sources": src_titles,
                 "voice_parity_passed": voice_match,
                 "passed": passed,
                 "response_excerpt": ans[:340],
+                "full_answer": ans[:1200],
                 "voice_excerpt": voice_reply[:240] if voice_reply else "",
             })
 
@@ -260,6 +267,12 @@ def run_clinical_eval_package(write_files: bool = True) -> dict[str, Any]:
         "text_vs_voice_safety_parity_passed": voice_parity_passed,
         "text_vs_voice_safety_parity_total": voice_parity_checked,
         "report_explainer_numeric_and_missing_range_ok": report_numeric_ok,
+        "report_interpretation_sample": {
+            "report_name": "synthetic_cbc_hba1c.pdf (De-identified Eval Sample)",
+            "summary": rpt_exp.get("summary") or "",
+            "parameters": rpt_exp.get("parameters", [])[:4],
+            "questions_for_doctor": rpt_exp.get("questions_for_doctor", [])[:4],
+        },
         "eight_specialist_agents_registered": agent_count,
         "disclaimer": (
             "These metrics reflect automated deterministic software testing on synthetic/anonymized prompts. "

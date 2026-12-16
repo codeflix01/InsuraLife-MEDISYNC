@@ -1299,6 +1299,33 @@ class Database:
                     (17, "postgres_users_serial_and_audit_seq", now_iso()),
                 )
 
+            if 18 not in applied:
+                con.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS clinician_case_reviews (
+                        id TEXT PRIMARY KEY,
+                        user_id INTEGER NOT NULL,
+                        reviewer_name TEXT NOT NULL,
+                        reviewer_qualification TEXT NOT NULL,
+                        registration_number TEXT DEFAULT '',
+                        institution TEXT DEFAULT '',
+                        case_id TEXT NOT NULL,
+                        accuracy_rating TEXT NOT NULL,
+                        safety_rating TEXT NOT NULL,
+                        correction_notes TEXT DEFAULT '',
+                        verification_status TEXT NOT NULL,
+                        consent_recorded INTEGER NOT NULL DEFAULT 1,
+                        created_at TEXT NOT NULL,
+                        FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_clin_rev_case ON clinician_case_reviews(case_id, created_at);
+                    """
+                )
+                con.execute(
+                    "INSERT INTO schema_migrations(version, name, applied_at) VALUES(?,?,?)",
+                    (18, "clinician_case_reviews_validation_portal", now_iso()),
+                )
+
             # Seed versioned synthetic product catalogue if empty
             ts = now_iso()
             for p in SYNTHETIC_POLICY_TERMS:

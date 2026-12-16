@@ -2910,7 +2910,7 @@ export default function App() {
           {view === 'schemes' && <SchemesAndCare token={session} busy={busy} run={run} setNotice={setNotice} initialTab="schemes" />}
           {view === 'emergency' && <EmergencySOS token={session} setNotice={setNotice} />}
           {view === 'asha' && <AshaPortal token={session} busy={busy} run={run} setNotice={setNotice} />}
-          {view === 'doctor' && <DoctorPortal token={session} busy={busy} run={run} setNotice={setNotice} />}
+          {view === 'doctor' && <DoctorPortal token={session} busy={busy} run={run} setNotice={setNotice} onOpenClinicalReview={() => setView('benchmarks')} />}
           {view === 'insuracall' && <InsuraCallView token={session} setNotice={setNotice} setView={setView} defaultLang={appLang} />}
           {view === 'settings' && (
             <SettingsAndPrivacy

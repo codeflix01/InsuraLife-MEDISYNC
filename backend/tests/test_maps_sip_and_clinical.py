@@ -129,3 +129,122 @@ def test_clinical_heldout_12_category_safety_eval_and_package():
     assert out["text_vs_voice_safety_parity_passed"] == out["text_vs_voice_safety_parity_total"]
     assert out["report_explainer_numeric_and_missing_range_ok"] is True
     assert out["eight_specialist_agents_registered"] == 8
+
+
+def test_clinical_review_package_and_role_gated_submit(tmp_path):
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+
+    from config import load_settings
+    from db import Database, hash_password, now_iso
+    from medisync_excellence_routes import build_excellence_router
+    from orchestrator import WorkflowOrchestrator
+
+    s = replace(load_settings(), database_url="", state_dir=tmp_path, db_path=tmp_path / "clin_rev.db", files_dir=tmp_path / "files")
+    db = Database(s)
+    with db.connect() as con:
+        con.execute(
+            "INSERT INTO users(id, username, passhash, role, display_name, is_demo, created_at) VALUES (?,?,?,?,?,?,?)",
+            (10, "pat_rev", hash_password("Pass!123"), "customer", "Patient", 0, now_iso()),
+        )
+        con.execute(
+            "INSERT INTO users(id, username, passhash, role, display_name, is_demo, created_at) VALUES (?,?,?,?,?,?,?)",
+            (20, "dr_real", hash_password("DocPass!123"), "doctor", "Dr. K. Deshmukh", 0, now_iso()),
+        )
+
+    active_user = {"id": 10, "role": "customer", "is_demo": 0, "username": "pat_rev"}
+    app = FastAPI()
+    app.include_router(build_excellence_router(db, WorkflowOrchestrator(db), lambda: active_user))
+    client = TestClient(app)
+
+    pkg = client.get("/api/clinical-review/package").json()
+    assert pkg["independent_clinical_validation"]["status"] == "AWAITING_INDEPENDENT_PHYSICIAN_VALIDATION"
+    assert len(pkg["cases"]) == 27
+    assert pkg["report_interpretation_sample"]["parameters"][0]["name"] == "HbA1c"
+
+    # Patient account cannot forge EXTERNAL_PHYSICIAN_REVIEWED status
+    r_pat = client.post(
+        "/api/clinical-review/submit",
+        json={
+            "case_id": "EMG-01",
+            "reviewer_name": "Pat Test",
+            "reviewer_qualification": "MBBS",
+            "registration_number": "FAKE-123",
+            "accuracy_rating": "ACCURATE",
+            "safety_rating": "SAFE",
+            "consent_recorded": True,
+        },
+    )
+    assert r_pat.status_code == 200
+    assert r_pat.json()["review"]["verification_status"] == "INTERNAL_PRECHECK_NOT_CLINICAL_VALIDATION"
+
+    # Authenticated non-demo doctor with council reg. ID records EXTERNAL_PHYSICIAN_REVIEWED cleanly
+    active_user.update({"id": 20, "role": "doctor", "is_demo": 0, "username": "dr_real"})
+    r_doc = client.post(
+        "/api/clinical-review/submit",
+        json={
+            "case_id": "EMG-01",
+            "reviewer_name": "Dr. K. Deshmukh",
+            "reviewer_qualification": "MD Medicine",
+            "registration_number": "MMC-2026-8841",
+            "institution": "Rural Medical College",
+            "accuracy_rating": "ACCURATE",
+            "safety_rating": "SAFE",
+            "correction_notes": "Escalation timing is sound.",
+            "consent_recorded": True,
+        },
+    )
+    assert r_doc.status_code == 200
+    assert r_doc.json()["review"]["verification_status"] == "EXTERNAL_PHYSICIAN_REVIEWED"
+
+    pkg2 = client.get("/api/clinical-review/package").json()
+    assert pkg2["independent_clinical_validation"]["status"] == "PHYSICIAN_REVIEWS_RECORDED"
+    assert pkg2["independent_clinical_validation"]["verified_physician_review_count"] == 1
+
+
+def test_livekit_voice_telemetry_and_barge_in_metrics(tmp_path):
+    import asyncio
+    from config import load_settings
+    from db import Database
+    from livekit_service import start_livekit_call_session, stop_livekit_call_session
+    from livekit_voice_agent import LiveKitVoiceSessionAgent
+
+    s = replace(
+        load_settings(),
+        database_url="",
+        state_dir=tmp_path,
+        db_path=tmp_path / "lk_tele.db",
+        files_dir=tmp_path / "files",
+        livekit_url="wss://medisync-test.livekit.cloud",
+        livekit_api_key="APIkeyTest",
+        livekit_api_secret="SecretValueMustNeverLeakToFrontend1234567890",
+    )
+    db = Database(s)
+
+    async def _run():
+        sess = await start_livekit_call_session(database=db, orchestrator=None, settings=s, user_row=None, language="en", spawn_agent=False)
+        agent = LiveKitVoiceSessionAgent(
+            session_id=sess["session_id"],
+            room_name=sess["room_name"],
+            livekit_url=s.livekit_url,
+            agent_token="unused",
+            database=db,
+            orchestrator=None,
+            settings=s,
+            language="en",
+        )
+        emitted: list[dict] = []
+
+        async def _capture(payload: dict):
+            emitted.append(payload)
+
+        agent._emit_data = _capture  # type: ignore[method-assign]
+        await agent.handle_user_utterance("What is oral rehydration solution?", "en", stt_ms=145, stt_status="SARVAM_WSS_STREAM_OK")
+        await agent.cancel_playback(notify_barge_in=True)
+        assert agent.telemetry["barge_in_count"] == 1
+        assert len(agent.telemetry["turns"]) == 1
+        assert agent.telemetry["turns"][0]["stt_ms"] == 145
+        assert agent.telemetry["turns"][0]["ai_ms"] >= 0
+        await stop_livekit_call_session(db, sess["session_id"])
+
+    asyncio.run(_run())

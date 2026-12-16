@@ -76,6 +76,7 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
   const [voiceNote, setVoiceNote] = useState('');
   const [convId, setConvId] = useState(null);
   const [dialogue, setDialogue] = useState([]);
+  const [voiceMetrics, setVoiceMetrics] = useState(null);
   const [isOffline, setIsOffline] = useState(() => (typeof navigator !== 'undefined' ? !navigator.onLine : false));
   const [failedTurn, setFailedTurn] = useState(null);
 
@@ -557,6 +558,9 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
         if (msg.type === 'state' && msg.state) {
           setCallPhase(msg.state);
           if (msg.barge_in) setVoiceNote('');
+        } else if (msg.type === 'metrics') {
+          console.info('[MEDISYNC_VOICE_TELEMETRY]', msg);
+          setVoiceMetrics((prev) => ({ ...(prev || {}), ...msg }));
         } else if (msg.type === 'language_updated' && msg.language) {
           setLang(msg.language);
         } else if (msg.type === 'transcript' && msg.text) {
@@ -971,6 +975,16 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
 
             {(showTextPanel || dialogue.some((d) => d.emergency)) && (
               <div className="stack-lg" style={{ gap: 10, textAlign: 'left' }}>
+                {voiceMetrics && (
+                  <div className="subbox" style={{ background: '#F4F9F9', fontSize: 12, display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                    {voiceMetrics.stt_ms != null && <span>STT: <b>{voiceMetrics.stt_ms} ms</b></span>}
+                    {voiceMetrics.ai_ms != null && <span>AI: <b>{voiceMetrics.ai_ms} ms</b></span>}
+                    {voiceMetrics.tts_ms != null && <span>TTS: <b>{voiceMetrics.tts_ms} ms</b></span>}
+                    {voiceMetrics.e2e_ms != null && <span>Total Turn: <b>{voiceMetrics.e2e_ms} ms</b></span>}
+                    <span>Interruptions: <b>{voiceMetrics.barge_in_count || 0}</b></span>
+                    {voiceMetrics.stt_status && <span className="muted">({voiceMetrics.stt_status})</span>}
+                  </div>
+                )}
                 {liveTranscript && (
                   <div className="subbox" style={{ background: '#F0F8F7' }}>
                     <b>Listening:</b> {liveTranscript}

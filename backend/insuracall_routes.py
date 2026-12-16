@@ -560,6 +560,18 @@ def build_insuracall_router(database, orchestrator, settings, user_from_token, b
         _authorize_livekit_session(session_id, authorization, x_call_control_token)
         return await stop_livekit_call_session(database, session_id, settings=settings)
 
+    @router.get("/api/insuracall/livekit/session/{session_id}/metrics")
+    def get_livekit_session_metrics(
+        session_id: str,
+        authorization: str = Header(default=""),
+        x_call_control_token: str = Header(default="", alias="X-Call-Control-Token"),
+    ):
+        _authorize_livekit_session(session_id, authorization, x_call_control_token)
+        agent = get_active_livekit_agent(session_id)
+        if not agent:
+            return {"session_id": session_id, "active": False, "turns": [], "barge_in_count": 0, "language_switches": []}
+        return {"session_id": session_id, "active": True, **agent.telemetry}
+
     @router.post("/api/insuracall/local-session")
     def start_local_pipeline_session(body: StartCallTestBody, user: dict = Depends(user_from_token)):
         """Local WebSocket/agent pipeline test endpoint — strictly restricted outside demo/sandbox mode."""

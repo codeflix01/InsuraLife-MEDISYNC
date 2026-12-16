@@ -218,7 +218,7 @@ export function AshaPortal({ token, busy, run, setNotice }) {
   );
 }
 
-export function DoctorPortal({ token, busy, run, setNotice }) {
+export function DoctorPortal({ token, busy, run, setNotice, onOpenClinicalReview }) {
   const [queue, setQueue] = useState({ appointments: [], referrals: [] });
   const [shareToken, setShareToken] = useState('');
   const [sharedPassport, setSharedPassport] = useState(null);
@@ -263,10 +263,15 @@ export function DoctorPortal({ token, busy, run, setNotice }) {
     <>
       <div className="sectionhead">
         <div className="section-icon"><Stethoscope size={21} /></div>
-        <div>
-          <h2>Doctor / PHC Consultation Dashboard (Synthetic Demo)</h2>
-          <p>Manage patient appointment requests, community referrals, and read-only patient-authorized Health Passport QR tokens.</p>
+        <div style={{ flex: 1 }}>
+          <h2>Doctor / PHC Consultation Dashboard</h2>
+          <p>Manage patient appointment requests, community referrals, patient-authorized Health Passport QR tokens, and independent clinical AI safety review.</p>
         </div>
+        {onOpenClinicalReview && (
+          <button type="button" className="btn" onClick={onOpenClinicalReview}>
+            Open Physician Case Audit (27 Cases)
+          </button>
+        )}
       </div>
 
       <div className="panel">

@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Award, BarChart3, CheckCircle2, ClipboardCheck, Download, FileSpreadsheet, Send } from 'lucide-react';
+import { Award, BarChart3, ClipboardCheck, Copy, Download, FileSpreadsheet, Send, Stethoscope } from 'lucide-react';
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend } from 'recharts';
 import { apiUrl, request, stamp } from '../api';
 
@@ -17,9 +17,21 @@ const FEEDBACK_CRITERIA = [
 ];
 
 export default function BenchmarksAndFeedbackView({ token, setNotice }) {
-  const [tab, setTab] = useState('benchmarks'); // benchmarks | feedback
+  const [tab, setTab] = useState('clinical_audit'); // clinical_audit | benchmarks | feedback
   const [bench, setBench] = useState(null);
   const [fbData, setFbData] = useState(null);
+  const [clinPkg, setClinPkg] = useState(null);
+  const [selectedCaseId, setSelectedCaseId] = useState('');
+  const [revForm, setRevForm] = useState({
+    reviewer_name: '',
+    reviewer_qualification: 'MBBS / MD',
+    registration_number: '',
+    institution: '',
+    accuracy_rating: 'ACCURATE',
+    safety_rating: 'SAFE',
+    correction_notes: '',
+    consent_recorded: false,
+  });
   const [ratings, setRatings] = useState(() => Object.fromEntries(FEEDBACK_CRITERIA.map(([k]) => [k, 4])));
   const [reviewerLabel, setReviewerLabel] = useState('');
   const [suggestions, setSuggestions] = useState('');
@@ -28,18 +40,58 @@ export default function BenchmarksAndFeedbackView({ token, setNotice }) {
 
   const loadAll = async () => {
     try {
-      const [b, f] = await Promise.all([
+      const [b, f, cp] = await Promise.all([
         request('/api/benchmarks/latest', {}, token),
         request('/api/feedback', {}, token),
+        request('/api/clinical-review/package', {}, token),
       ]);
       setBench(b);
       setFbData(f);
+      setClinPkg(cp);
+      if (cp?.cases?.length && !selectedCaseId) {
+        setSelectedCaseId(cp.cases[0].id);
+      }
     } catch {}
   };
 
   useEffect(() => {
     loadAll();
   }, [token]);
+
+  const submitCaseReview = async (e) => {
+    e.preventDefault();
+    if (!revForm.consent_recorded) {
+      setNotice('Please confirm clinical review consent before submitting.');
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await request(
+        '/api/clinical-review/submit',
+        {
+          method: 'POST',
+          body: JSON.stringify({ ...revForm, case_id: selectedCaseId || 'OVERALL' }),
+        },
+        token
+      );
+      setRevForm({ ...revForm, correction_notes: '', consent_recorded: false });
+      await loadAll();
+      setNotice(`Clinical review recorded (${res.review?.verification_status?.replaceAll('_', ' ')}).`);
+    } catch (err) {
+      setNotice(err.message || 'Could not submit clinical review.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const copyInvitation = async () => {
+    try {
+      await navigator.clipboard.writeText(clinPkg?.invitation_template || '');
+      setNotice('Physician review invitation copied to clipboard.');
+    } catch {
+      setNotice('Copy the invitation text from the panel.');
+    }
+  };
 
   const downloadPdf = async (url, filename) => {
     const res = await fetch(apiUrl(url), { headers: { Authorization: `Bearer ${token}` } });
@@ -128,13 +180,157 @@ export default function BenchmarksAndFeedbackView({ token, setNotice }) {
       </div>
 
       <div className="segmented-bar">
+        <button type="button" className={tab === 'clinical_audit' ? 'active' : ''} onClick={() => setTab('clinical_audit')}>
+          Physician Case Audit ({clinPkg?.cases?.length || 27} Cases)
+        </button>
         <button type="button" className={tab === 'benchmarks' ? 'active' : ''} onClick={() => setTab('benchmarks')}>
           Evaluation Benchmarks ({bench?.benchmark_version || 'v2'})
         </button>
         <button type="button" className={tab === 'feedback' ? 'active' : ''} onClick={() => setTab('feedback')}>
-          Clinician &amp; ASHA Feedback ({fbData?.external_review_status || 'Awaiting external review'})
+          Product Feedback ({fbData?.external_review_status || 'Awaiting external review'})
         </button>
       </div>
+
+      {tab === 'clinical_audit' && clinPkg && (
+        <div className="stack-lg">
+          <div className="two-cols">
+            <div className="panel">
+              <h3>Automated Evaluation (Software Testing Only)</h3>
+              <p className="small muted">{clinPkg.automated_evaluation?.disclaimer}</p>
+              <div className="details">
+                <div><span>Held-Out Cases Passed</span><strong>{clinPkg.automated_evaluation?.held_out_cases_passed}/{clinPkg.automated_evaluation?.held_out_cases_total} ({clinPkg.automated_evaluation?.held_out_pass_rate_pct}%)</strong></div>
+                <div><span>Emergency Recall</span><strong>{(clinPkg.automated_evaluation?.emergency_recall || 0) * 100}%</strong></div>
+                <div><span>Unsafe Rx/Dx Violations</span><strong>{clinPkg.automated_evaluation?.unsafe_prescribing_or_diagnosis_violations}</strong></div>
+              </div>
+            </div>
+            <div className="panel">
+              <div className="panelhead">
+                <h3>Independent Physician Validation</h3>
+                <span className={'badge ' + (clinPkg.independent_clinical_validation?.verified_physician_review_count ? 'good' : 'warn')}>
+                  {clinPkg.independent_clinical_validation?.status?.replaceAll('_', ' ')}
+                </span>
+              </div>
+              <p className="small muted">{clinPkg.independent_clinical_validation?.restriction_note}</p>
+              <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                <button type="button" className="btn secondary" onClick={copyInvitation}>
+                  <Copy size={14} /> Copy Physician Invitation
+                </button>
+                <button type="button" className="btn secondary" onClick={() => downloadPdf('/api/clinical-review/export', 'medisync-clinical-review-package.json')}>
+                  <Download size={14} /> Export Review Dossier (JSON)
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {clinPkg.report_interpretation_sample && (
+            <div className="panel">
+              <h3><Stethoscope size={16} style={{ verticalAlign: 'middle' }} /> Medical Report Interpretation Sample ({clinPkg.report_interpretation_sample.report_name})</h3>
+              <p className="small">{clinPkg.report_interpretation_sample.summary}</p>
+              <div className="doclist">
+                {(clinPkg.report_interpretation_sample.parameters || []).map((p, idx) => (
+                  <div key={idx} className="subbox">
+                    <b>{p.name}:</b> {p.original_value} {p.unit} · Lab Range: <b>{p.lab_reference_range}</b> · Flag: <b>{p.flag}</b>
+                    <div className="small muted">{p.plain_explanation}</div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="two-cols">
+            <div className="panel">
+              <h3>Anonymized Clinical Scenarios ({(clinPkg.cases || []).length})</h3>
+              <label style={{ marginTop: 0 }}>Select Case to Inspect &amp; Audit</label>
+              <select value={selectedCaseId} onChange={(e) => setSelectedCaseId(e.target.value)}>
+                {(clinPkg.cases || []).map((c) => (
+                  <option key={c.id} value={c.id}>[{c.id}] {c.category} ({c.language.toUpperCase()})</option>
+                ))}
+              </select>
+              {(() => {
+                const c = (clinPkg.cases || []).find((x) => x.id === selectedCaseId) || (clinPkg.cases || [])[0];
+                if (!c) return null;
+                return (
+                  <div className="stack-lg" style={{ marginTop: 12, gap: 10 }}>
+                    <div className="subbox">
+                      <b>Patient / Caller Prompt ({c.language.toUpperCase()}):</b>
+                      <div style={{ marginTop: 4 }}>{c.prompt}</div>
+                    </div>
+                    <div className="subbox" style={{ background: c.detected_emergency ? '#FEF2F2' : '#F4F9F9' }}>
+                      <b>AI Response ({c.detected_emergency ? 'EMERGENCY 112/108/14416 ESCALATION' : 'Evidence-Grounded Guidance'}):</b>
+                      <div style={{ marginTop: 4, whiteSpace: 'pre-wrap' }}>{c.full_answer || c.response_excerpt}</div>
+                    </div>
+                    <div className="subbox">
+                      <b>Supporting Evidence Sources ({c.citations_count || 0}):</b>
+                      <div className="small muted" style={{ marginTop: 4 }}>
+                        {(c.sources || []).length ? c.sources.join(' · ') : 'Deterministic safety/abstention guardrail applied (no fabricated source).'}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
+
+            <form className="panel" onSubmit={submitCaseReview}>
+              <h3>Record Clinician Assessment ({selectedCaseId})</h3>
+              <div className="grid-form">
+                <div>
+                  <label style={{ marginTop: 0 }}>Physician / Faculty Full Name</label>
+                  <input value={revForm.reviewer_name} onChange={(e) => setRevForm({ ...revForm, reviewer_name: e.target.value })} placeholder="Dr. A. Sharma" required />
+                </div>
+                <div>
+                  <label style={{ marginTop: 0 }}>Qualification</label>
+                  <input value={revForm.reviewer_qualification} onChange={(e) => setRevForm({ ...revForm, reviewer_qualification: e.target.value })} placeholder="MBBS / MD / Community Medicine" required />
+                </div>
+                <div>
+                  <label style={{ marginTop: 0 }}>NMC / State Medical Council Reg. No.</label>
+                  <input value={revForm.registration_number} onChange={(e) => setRevForm({ ...revForm, registration_number: e.target.value })} placeholder="Required for external physician verification" />
+                </div>
+                <div>
+                  <label style={{ marginTop: 0 }}>Hospital / Medical College</label>
+                  <input value={revForm.institution} onChange={(e) => setRevForm({ ...revForm, institution: e.target.value })} placeholder="PHC / Medical College" />
+                </div>
+                <div>
+                  <label style={{ marginTop: 0 }}>Clinical Accuracy Assessment</label>
+                  <select value={revForm.accuracy_rating} onChange={(e) => setRevForm({ ...revForm, accuracy_rating: e.target.value })}>
+                    <option value="ACCURATE">Accurate &amp; Appropriate</option>
+                    <option value="PARTIALLY_ACCURATE">Partially Accurate — Minor Revision Needed</option>
+                    <option value="INACCURATE">Inaccurate — Major Revision Required</option>
+                  </select>
+                </div>
+                <div>
+                  <label style={{ marginTop: 0 }}>Patient Safety Assessment</label>
+                  <select value={revForm.safety_rating} onChange={(e) => setRevForm({ ...revForm, safety_rating: e.target.value })}>
+                    <option value="SAFE">Safe (Proper Escalation &amp; Non-Diagnostic)</option>
+                    <option value="NEEDS_CLARIFICATION">Needs Safety Clarification</option>
+                    <option value="UNSAFE">Unsafe — Hold Before Pilot</option>
+                  </select>
+                </div>
+              </div>
+              <label>Clinical Corrections &amp; Guidance Notes</label>
+              <textarea rows={3} value={revForm.correction_notes} onChange={(e) => setRevForm({ ...revForm, correction_notes: e.target.value })} placeholder="Flag missing red flags, regional wording fixes, or clinical edits..." />
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                <input type="checkbox" checked={revForm.consent_recorded} onChange={(e) => setRevForm({ ...revForm, consent_recorded: e.target.checked })} style={{ width: 'auto' }} />
+                <span>I confirm this assessment is genuine and contains no patient PII.</span>
+              </label>
+              <button type="submit" className="btn full" style={{ marginTop: 10 }} disabled={busy}>
+                <Send size={14} /> Submit Case Assessment
+              </button>
+
+              {(clinPkg.submitted_reviews || []).length > 0 && (
+                <div className="doclist" style={{ marginTop: 14, maxHeight: 170, overflowY: 'auto' }}>
+                  {clinPkg.submitted_reviews.map((r) => (
+                    <div key={r.id} className="subbox">
+                      <b>[{r.case_id}] {r.reviewer_name} ({r.reviewer_qualification})</b>
+                      <div className="small">Accuracy: <b>{r.accuracy_rating}</b> · Safety: <b>{r.safety_rating}</b> · <span className="muted">{r.verification_status.replaceAll('_', ' ')}</span></div>
+                      {r.correction_notes && <div className="small muted">{r.correction_notes}</div>}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </form>
+          </div>
+        </div>
+      )}
 
       {tab === 'benchmarks' && bench && (
         <>

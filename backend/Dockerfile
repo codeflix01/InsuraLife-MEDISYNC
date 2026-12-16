@@ -7,6 +7,7 @@ RUN pip install --no-cache-dir -r requirements.txt -r requirements-postgres.txt
 COPY backend/ ./backend/
 COPY knowledge-base/ ./knowledge-base/
 COPY sample-reports/ ./sample-reports/
+COPY clinical_review_package/ ./clinical_review_package/
 WORKDIR /app/backend
 EXPOSE 8000
 CMD ["sh", "-c", "uvicorn main:app --host 0.0.0.0 --port ${PORT:-8000}"]

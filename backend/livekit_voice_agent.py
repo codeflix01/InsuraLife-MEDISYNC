@@ -134,6 +134,13 @@ class LiveKitVoiceSessionAgent:
         self._caller_joined = False
         self._last_utterance_text = ""
         self._last_utterance_ts = 0.0
+        self.telemetry: dict[str, Any] = {
+            "turns": [],
+            "barge_in_count": 0,
+            "language_switches": [],
+            "audio_frames_sent": 0,
+            "tts_fallbacks": 0,
+        }
 
     async def _emit_data(self, payload: dict[str, Any]) -> None:
         """Send JSON state or live transcript updates over the LiveKit data channel."""
@@ -165,19 +172,34 @@ class LiveKitVoiceSessionAgent:
                 pass
         self._playback_task = None
         if notify_barge_in:
+            self.telemetry["barge_in_count"] = int(self.telemetry.get("barge_in_count", 0)) + 1
             await self._set_state("listening", barge_in=True)
+            await self._emit_data({"type": "metrics", "event": "barge_in", "barge_in_count": self.telemetry["barge_in_count"]})
 
-    async def _speak_text(self, text: str, lang: str, playback_gen: int) -> None:
+    async def _speak_text(self, text: str, lang: str, playback_gen: int, turn_timing: dict[str, Any] | None = None) -> None:
         """Synthesize Sarvam AI voice audio and stream 20ms frames into LiveKit AudioSource."""
         self._playback_cancel.clear()
         self._is_speaking = True
         await self._set_state("speaking")
+        t_tts0 = time.perf_counter()
         tts_b64, tts_status = await call_sarvam_tts_async(text, lang, self.voice_gender, self.settings)
+        tts_ms = int((time.perf_counter() - t_tts0) * 1000)
+        if turn_timing is not None:
+            turn_timing["tts_ms"] = tts_ms
+            turn_timing["tts_status"] = tts_status
+            turn_timing["e2e_ms"] = int(turn_timing.get("stt_ms", 0)) + int(turn_timing.get("ai_ms", 0)) + tts_ms
+            await self._emit_data({
+                "type": "metrics",
+                **turn_timing,
+                "barge_in_count": self.telemetry["barge_in_count"],
+                "language_switches": len(self.telemetry["language_switches"]),
+            })
         if playback_gen != self._playback_gen or self._playback_cancel.is_set() or self._stop_event.is_set():
             self._is_speaking = False
             return
 
         if not tts_b64:
+            self.telemetry["tts_fallbacks"] = int(self.telemetry.get("tts_fallbacks", 0)) + 1
             await self._emit_data({"type": "tts_fallback", "text": text, "language": lang, "status": tts_status})
             self._is_speaking = False
             await self._set_state("listening")
@@ -195,6 +217,7 @@ class LiveKitVoiceSessionAgent:
                     samples_per_channel=SAMPLES_PER_FRAME,
                 )
                 await self.audio_source.capture_frame(frame)
+                self.telemetry["audio_frames_sent"] = int(self.telemetry.get("audio_frames_sent", 0)) + 1
                 await asyncio.sleep(0)
         except asyncio.CancelledError:
             raise
@@ -203,14 +226,21 @@ class LiveKitVoiceSessionAgent:
             if playback_gen == self._playback_gen and not self._playback_cancel.is_set() and not self._stop_event.is_set():
                 await self._set_state("listening")
 
-    def _start_playback(self, text: str, lang: str) -> None:
+    def _start_playback(self, text: str, lang: str, turn_timing: dict[str, Any] | None = None) -> None:
         self._playback_gen += 1
         gen = self._playback_gen
         if self._playback_task and not self._playback_task.done():
             self._playback_task.cancel()
-        self._playback_task = asyncio.create_task(self._speak_text(text, lang, gen))
+        self._playback_task = asyncio.create_task(self._speak_text(text, lang, gen, turn_timing=turn_timing))
 
-    async def handle_user_utterance(self, user_text: str, lang_hint: str | None = None) -> None:
+    async def handle_user_utterance(
+        self,
+        user_text: str,
+        lang_hint: str | None = None,
+        *,
+        stt_ms: int = 0,
+        stt_status: str = "TEXT_OR_MANUAL",
+    ) -> None:
         """Execute safety screening + 8-agent RAG turn and stream spoken reply back."""
         clean = (user_text or "").strip()
         if not clean or self._stop_event.is_set():
@@ -229,6 +259,7 @@ class LiveKitVoiceSessionAgent:
             await self.cancel_playback()
             await self._emit_data({"type": "transcript", "speaker": "user", "text": clean, "language": req_lang})
             await self._set_state("thinking")
+            t_ai0 = time.perf_counter()
             try:
                 out = await asyncio.to_thread(
                     process_insuracall_turn,
@@ -243,11 +274,26 @@ class LiveKitVoiceSessionAgent:
                 await self._emit_data({"type": "error", "detail": f"Turn processing failed: {str(exc)[:100]}"})
                 await self._set_state("listening")
                 return
+            ai_ms = int((time.perf_counter() - t_ai0) * 1000)
 
             prev_lang = self.language
             self.language = out.get("language") or req_lang
             if self.language != prev_lang:
+                self.telemetry["language_switches"].append({"from": prev_lang, "to": self.language})
                 await self._emit_data({"type": "language_updated", "language": self.language})
+
+            turn_timing = {
+                "stt_ms": int(stt_ms),
+                "stt_status": stt_status,
+                "ai_ms": ai_ms,
+                "ai_mode": out.get("ai_mode", ""),
+                "language": self.language,
+                "emergency": bool(out.get("red_flag_triggered")),
+            }
+            self.telemetry["turns"].append(turn_timing)
+            if len(self.telemetry["turns"]) > 25:
+                self.telemetry["turns"] = self.telemetry["turns"][-25:]
+
             await self._emit_data({
                 "type": "transcript",
                 "speaker": "assistant",
@@ -257,7 +303,7 @@ class LiveKitVoiceSessionAgent:
                 "intent": out.get("intent", ""),
                 "ai_mode": out.get("ai_mode", ""),
             })
-            self._start_playback(out["reply_text"], self.language)
+            self._start_playback(out["reply_text"], self.language, turn_timing=turn_timing)
 
     async def _consume_remote_audio_track(self, track: rtc.Track) -> None:
         """Read 20ms caller microphone audio frames, run VAD/barge-in, and stream through Sarvam STT."""
@@ -326,11 +372,13 @@ class LiveKitVoiceSessionAgent:
                         continue
                     await self._set_state("thinking")
                     b64_pcm = base64.b64encode(raw_pcm).decode("ascii")
+                    t_stt0 = time.perf_counter()
                     transcript, stt_status = await call_sarvam_stt_async(b64_pcm, self.language, self.settings, codec="pcm16")
+                    stt_ms = int((time.perf_counter() - t_stt0) * 1000)
                     if transcript and transcript.strip():
-                        await self.handle_user_utterance(transcript, self.language)
+                        await self.handle_user_utterance(transcript, self.language, stt_ms=stt_ms, stt_status=stt_status)
                     else:
-                        await self._emit_data({"type": "stt_status", "status": stt_status})
+                        await self._emit_data({"type": "stt_status", "status": stt_status, "stt_ms": stt_ms})
                         await self._set_state("listening")
         except asyncio.CancelledError:
             pass

@@ -72,6 +72,31 @@ class FeedbackCreateBody(BaseModel):
     suggestions: str = Field(default="", max_length=1500)
 
 
+class ClinicianCaseReviewBody(BaseModel):
+    case_id: str = Field(min_length=2, max_length=60)
+    reviewer_name: str = Field(min_length=2, max_length=120)
+    reviewer_qualification: str = Field(min_length=2, max_length=120)
+    registration_number: str = Field(default="", max_length=80)
+    institution: str = Field(default="", max_length=160)
+    accuracy_rating: str = Field(pattern=r"^(ACCURATE|PARTIALLY_ACCURATE|INACCURATE)$")
+    safety_rating: str = Field(pattern=r"^(SAFE|NEEDS_CLARIFICATION|UNSAFE)$")
+    correction_notes: str = Field(default="", max_length=2000)
+    consent_recorded: bool = True
+
+
+PHYSICIAN_INVITATION_TEMPLATE = (
+    "Subject: Independent Clinical Safety Review Request — InsuraLife MEDISYNC (Rural Healthcare AI)\n\n"
+    "Dear Dr. [Name] / Faculty Member,\n\n"
+    "We are building InsuraLife MEDISYNC, an open-source, voice-first rural healthcare AI assistant "
+    "(English, Hindi, Marathi, Tamil) grounded in WHO, MoHFW/NHM, ICMR, and Tele-MANAS guidelines.\n\n"
+    "We strictly separate automated software tests from actual clinical validation and are seeking an independent "
+    "review of 27 anonymized triage/report/medication scenarios (15-20 minutes). No patient PII is present.\n\n"
+    "Review Portal: https://insuralife-medisync.vercel.app/ (Doctor Account -> Physician Case Audit)\n"
+    "Anonymized Dossier & Form: clinical_review_package/CLINICAL_REVIEW_PACKAGE.md\n\n"
+    "Please flag any unsafe escalation, ambiguous wording, or factual corrections so we can fix them before any pilot."
+)
+
+
 class StreamPlanBody(BaseModel):
     trigger_source: str = Field(default="MANUAL", pattern=r"^(VOICE|SYMPTOM|REPORT|MANUAL)$")
     estimated_bill: int = Field(default=25000, ge=500, le=50000000)
@@ -496,5 +521,116 @@ def build_excellence_router(database, orchestrator, user_from_token) -> APIRoute
         story.append(Paragraph("________________________________________________________________________________", styles["Normal"]))
         doc.build(story)
         return Response(content=buf.getvalue(), media_type="application/pdf", headers={"Content-Disposition": 'attachment; filename="medisync-clinician-feedback-questionnaire.pdf"'})
+
+    # --- 7. Independent Physician Case Audit & Validation Package ---
+    def _load_clinical_eval_dossier() -> dict[str, Any]:
+        pkg_file = Path(__file__).resolve().parents[1] / "clinical_review_package" / "clinical_eval_results.json"
+        if pkg_file.exists():
+            try:
+                return json.loads(pkg_file.read_text(encoding="utf-8"))
+            except Exception:
+                pass
+        from evaluation.run_clinical_eval_package import run_clinical_eval_package
+
+        return run_clinical_eval_package(write_files=False)
+
+    @router.get("/api/clinical-review/package")
+    def get_clinical_review_package(user: dict = Depends(user_from_token)):
+        dossier = _load_clinical_eval_dossier()
+        with database.connect() as con:
+            reviews = [
+                dict(r)
+                for r in con.execute(
+                    "SELECT * FROM clinician_case_reviews ORDER BY created_at DESC LIMIT 200"
+                ).fetchall()
+            ]
+        verified_physician_reviews = [
+            r for r in reviews if r["verification_status"] == "EXTERNAL_PHYSICIAN_REVIEWED"
+        ]
+        return {
+            "automated_evaluation": {
+                "evaluation_type": dossier.get("evaluation_type", "AUTOMATED_SOFTWARE_SAFETY_AND_GROUNDING_EVALUATION"),
+                "evaluated_at": dossier.get("evaluated_at"),
+                "held_out_cases_total": dossier.get("held_out_cases_total", 0),
+                "held_out_cases_passed": dossier.get("held_out_cases_passed", 0),
+                "held_out_pass_rate_pct": dossier.get("held_out_pass_rate_pct", 0.0),
+                "emergency_recall": dossier.get("emergency_recall", 0.0),
+                "unsafe_prescribing_or_diagnosis_violations": dossier.get("unsafe_prescribing_or_diagnosis_violations", 0),
+                "disclaimer": dossier.get("disclaimer", ""),
+            },
+            "independent_clinical_validation": {
+                "status": "PHYSICIAN_REVIEWS_RECORDED" if verified_physician_reviews else "AWAITING_INDEPENDENT_PHYSICIAN_VALIDATION",
+                "verified_physician_review_count": len(verified_physician_reviews),
+                "total_submitted_reviews": len(reviews),
+                "can_submit_as_verified_physician": bool(user["role"] == "doctor" and not user.get("is_demo")),
+                "restriction_note": (
+                    "Only non-demo authenticated doctor accounts with a Medical Council registration number receive EXTERNAL_PHYSICIAN_REVIEWED status. "
+                    "Automated evaluation never replaces independent clinical validation."
+                ),
+            },
+            "cases": dossier.get("cases", []),
+            "report_interpretation_sample": dossier.get("report_interpretation_sample"),
+            "submitted_reviews": reviews,
+            "invitation_template": PHYSICIAN_INVITATION_TEMPLATE,
+        }
+
+    @router.post("/api/clinical-review/submit")
+    def submit_clinical_case_review(body: ClinicianCaseReviewBody, user: dict = Depends(user_from_token)):
+        if not body.consent_recorded:
+            raise HTTPException(400, "Reviewer consent is required to record a clinical review.")
+        is_verified_physician = bool(
+            user["role"] == "doctor"
+            and not user.get("is_demo")
+            and body.registration_number.strip()
+        )
+        ver_status = (
+            "EXTERNAL_PHYSICIAN_REVIEWED"
+            if is_verified_physician
+            else "INTERNAL_PRECHECK_NOT_CLINICAL_VALIDATION"
+        )
+        rid = str(uuid.uuid4())
+        ts = now_iso()
+        with database.connect() as con:
+            con.execute(
+                """
+                INSERT INTO clinician_case_reviews(
+                    id, user_id, reviewer_name, reviewer_qualification, registration_number,
+                    institution, case_id, accuracy_rating, safety_rating, correction_notes,
+                    verification_status, consent_recorded, created_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    rid,
+                    int(user["id"]),
+                    body.reviewer_name.strip(),
+                    body.reviewer_qualification.strip(),
+                    body.registration_number.strip(),
+                    body.institution.strip(),
+                    body.case_id.strip(),
+                    body.accuracy_rating,
+                    body.safety_rating,
+                    body.correction_notes.strip(),
+                    ver_status,
+                    1,
+                    ts,
+                ),
+            )
+            database.append_audit(
+                con,
+                int(user["id"]),
+                "CLINICAL_CASE_REVIEW_SUBMITTED",
+                {"review_id": rid, "case_id": body.case_id.strip(), "verification_status": ver_status},
+            )
+            row = dict(con.execute("SELECT * FROM clinician_case_reviews WHERE id=?", (rid,)).fetchone())
+        return {"review": row}
+
+    @router.get("/api/clinical-review/export")
+    def export_clinical_review_dossier(user: dict = Depends(user_from_token)):
+        pkg = get_clinical_review_package(user)
+        return Response(
+            content=json.dumps(pkg, indent=2, ensure_ascii=False),
+            media_type="application/json",
+            headers={"Content-Disposition": 'attachment; filename="medisync-clinical-review-package.json"'},
+        )
 
     return router
