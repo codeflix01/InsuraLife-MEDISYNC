@@ -443,10 +443,61 @@ async def probe_provider_reachability(settings: Settings) -> dict[str, Any]:
     return out
 
 
+_PROVIDER_BALANCE_CACHE: dict[str, Any] = {"ts": 0.0, "url": "", "balance_inr": None, "status": "UNCONFIGURED"}
+
+
+def _probe_live_provider_balance(settings: Settings) -> dict[str, Any]:
+    """Poll optional provider wallet endpoint (cached 60s) without blocking inbound webhook paths."""
+    bal_url = (getattr(settings, "telephony_balance_api_url", "") or "").strip()
+    if not bal_url:
+        return {"configured": False, "balance_inr": None, "status": "BALANCE_API_UNCONFIGURED"}
+    now_m = time.monotonic()
+    if _PROVIDER_BALANCE_CACHE["url"] == bal_url and (now_m - _PROVIDER_BALANCE_CACHE["ts"]) < 60.0:
+        return {
+            "configured": True,
+            "balance_inr": _PROVIDER_BALANCE_CACHE["balance_inr"],
+            "status": _PROVIDER_BALANCE_CACHE["status"],
+        }
+    headers: dict[str, str] = {"Accept": "application/json"}
+    tok = (getattr(settings, "telephony_api_key", "") or getattr(settings, "telephony_api_secret", "") or "").strip()
+    if tok:
+        headers["Authorization"] = f"Bearer {tok}"
+    try:
+        with httpx.Client(timeout=4.0) as client:
+            resp = client.get(bal_url, headers=headers)
+            data = resp.json() if resp.status_code < 400 else {}
+        nested = data.get("data") if isinstance(data.get("data"), dict) else {}
+        raw_val = (
+            data.get("balance")
+            if data.get("balance") is not None
+            else (
+                data.get("wallet_balance")
+                if data.get("wallet_balance") is not None
+                else (data.get("credits") if data.get("credits") is not None else nested.get("balance"))
+            )
+        )
+        bal = float(raw_val) if raw_val is not None else None
+        st = "LIVE_BALANCE_OK" if bal is not None else f"BALANCE_FIELD_MISSING_HTTP_{resp.status_code}"
+        _PROVIDER_BALANCE_CACHE.update({"ts": now_m, "url": bal_url, "balance_inr": bal, "status": st})
+        return {"configured": True, "balance_inr": bal, "status": st}
+    except Exception as exc:
+        st = f"BALANCE_PROBE_ERROR:{str(exc)[:60]}"
+        _PROVIDER_BALANCE_CACHE.update({"ts": now_m, "url": bal_url, "balance_inr": None, "status": st})
+        return {"configured": True, "balance_inr": None, "status": st}
+
+
 def enforce_pstn_free_credit_guard(database: Database | None, settings: Settings) -> dict[str, Any]:
-    """Auto-disable PSTN dialing cleanly once configured free-credit minute allowance is exhausted."""
+    """Multi-layer zero-expenditure telephony guard: minute cap, INR spend cap, rental expiry, & provider balance."""
     cap_min = max(0, int(getattr(settings, "telephony_free_minutes_cap", 500) or 0))
     auto_disable = bool(getattr(settings, "telephony_auto_disable_on_exhaustion", True))
+    hard_inr_cap = float(getattr(settings, "telephony_hard_spend_cap_inr", 450.0) or 0.0)
+    did_rental_inr = float(getattr(settings, "telephony_did_monthly_rental_inr", 0.0) or 0.0)
+    per_min_inr = float(getattr(settings, "telephony_estimated_per_min_inr", 0.73) or 0.0)
+    min_bal_inr = float(getattr(settings, "telephony_min_balance_inr", 50.0) or 0.0)
+    guard_hours = max(0, int(getattr(settings, "telephony_rental_guard_hours", 48) or 0))
+    expires_raw = (getattr(settings, "telephony_did_expires_at", "") or "").strip()
+    fail_closed = bool(getattr(settings, "telephony_zero_spend_fail_closed", False))
+
     used_sec = 0
     if database is not None:
         try:
@@ -462,13 +513,55 @@ def enforce_pstn_free_credit_guard(database: Database | None, settings: Settings
         except Exception:
             used_sec = 0
     used_min = round(used_sec / 60.0, 2)
-    exhausted = bool(auto_disable and cap_min > 0 and used_min >= cap_min)
+    billed_min_est = math.ceil(used_sec / 60.0) if used_sec > 0 else 0
+    has_did = bool((getattr(settings, "insuracall_phone_number", "") or "").strip())
+    est_spend_inr = round((did_rental_inr if has_did else 0.0) + (billed_min_est * per_min_inr), 2)
+
+    reasons: list[str] = []
+    if auto_disable and cap_min > 0 and used_min >= cap_min:
+        reasons.append("FREE_MINUTE_CAP_REACHED")
+    if auto_disable and hard_inr_cap > 0 and has_did and est_spend_inr >= hard_inr_cap:
+        reasons.append("HARD_INR_SPEND_CAP_REACHED")
+
+    hours_until_expiry: float | None = None
+    if expires_raw:
+        try:
+            exp_dt = datetime.fromisoformat(expires_raw.replace("Z", "+00:00"))
+            if exp_dt.tzinfo is None:
+                exp_dt = exp_dt.replace(tzinfo=timezone.utc)
+            hours_until_expiry = round((exp_dt - datetime.now(timezone.utc)).total_seconds() / 3600.0, 2)
+            if auto_disable and hours_until_expiry <= guard_hours:
+                reasons.append("DID_RENTAL_EXPIRY_WINDOW_AUTO_DISABLED")
+        except ValueError:
+            if auto_disable and fail_closed:
+                reasons.append("INVALID_DID_EXPIRY_FAIL_CLOSED")
+
+    bal_info = _probe_live_provider_balance(settings)
+    if bal_info["configured"]:
+        if bal_info["balance_inr"] is not None:
+            if auto_disable and float(bal_info["balance_inr"]) <= min_bal_inr:
+                reasons.append("LIVE_PROVIDER_BALANCE_BELOW_SAFETY_FLOOR")
+        elif auto_disable and fail_closed:
+            reasons.append("LIVE_PROVIDER_BALANCE_UNVERIFIED_FAIL_CLOSED")
+
+    exhausted = bool(reasons)
     return {
         "free_credit_auto_disable": auto_disable,
         "free_minutes_cap": cap_min,
         "pstn_minutes_used": used_min,
+        "estimated_spend_inr": est_spend_inr,
+        "hard_spend_cap_inr": hard_inr_cap,
+        "min_balance_floor_inr": min_bal_inr,
+        "live_balance_configured": bal_info["configured"],
+        "live_balance_inr": bal_info["balance_inr"],
+        "live_balance_status": bal_info["status"],
+        "did_expires_at": expires_raw,
+        "hours_until_did_expiry": hours_until_expiry,
+        "rental_guard_hours": guard_hours,
         "free_credits_exhausted": exhausted,
-        "disabled_reason": "FREE_CREDITS_EXHAUSTED_AUTO_DISABLED" if exhausted else "",
+        "disabled_reasons": reasons,
+        "disabled_reason": reasons[0] if reasons else "",
+        "webrtc_unaffected": True,
     }
 
 

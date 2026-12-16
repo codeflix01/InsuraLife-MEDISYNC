@@ -74,6 +74,14 @@ class Settings:
     osm_user_agent: str = "InsuraLife-MEDISYNC/1.0 (https://insuralife-medisync.vercel.app)"
     telephony_free_minutes_cap: int = 500
     telephony_auto_disable_on_exhaustion: bool = True
+    telephony_hard_spend_cap_inr: float = 450.0
+    telephony_did_monthly_rental_inr: float = 150.0
+    telephony_estimated_per_min_inr: float = 0.73
+    telephony_min_balance_inr: float = 50.0
+    telephony_did_expires_at: str = ""
+    telephony_rental_guard_hours: int = 48
+    telephony_balance_api_url: str = ""
+    telephony_zero_spend_fail_closed: bool = False
 
 
 def load_settings() -> Settings:
@@ -169,4 +177,12 @@ def load_settings() -> Settings:
         osm_user_agent=os.environ.get("OSM_USER_AGENT", "InsuraLife-MEDISYNC/1.0 (https://insuralife-medisync.vercel.app)").strip(),
         telephony_free_minutes_cap=int(os.environ.get("TELEPHONY_FREE_MINUTES_CAP", "500")),
         telephony_auto_disable_on_exhaustion=os.environ.get("TELEPHONY_AUTO_DISABLE_ON_EXHAUSTION", "true").strip().lower() in {"1", "true", "yes"},
+        telephony_hard_spend_cap_inr=float(os.environ.get("TELEPHONY_HARD_SPEND_CAP_INR", "450.0")),
+        telephony_did_monthly_rental_inr=float(os.environ.get("TELEPHONY_DID_MONTHLY_RENTAL_INR", "150.0")),
+        telephony_estimated_per_min_inr=float(os.environ.get("TELEPHONY_ESTIMATED_PER_MIN_INR", "0.73")),
+        telephony_min_balance_inr=float(os.environ.get("TELEPHONY_MIN_BALANCE_INR", "50.0")),
+        telephony_did_expires_at=os.environ.get("TELEPHONY_DID_EXPIRES_AT", "").strip(),
+        telephony_rental_guard_hours=int(os.environ.get("TELEPHONY_RENTAL_GUARD_HOURS", "48")),
+        telephony_balance_api_url=os.environ.get("TELEPHONY_BALANCE_API_URL", "").strip(),
+        telephony_zero_spend_fail_closed=os.environ.get("TELEPHONY_ZERO_SPEND_FAIL_CLOSED", "false").strip().lower() in {"1", "true", "yes"},
     )

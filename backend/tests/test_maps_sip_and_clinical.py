@@ -160,6 +160,78 @@ def test_telephony_auto_disables_when_free_credits_exhausted(tmp_path):
     assert st_after["livekit_enabled"] is True
 
 
+def test_zero_spend_telephony_inr_cap_expiry_and_balance_floor(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from config import load_settings
+    from db import Database, now_iso
+    import insuracall as ic
+
+    # 1. Hard INR spend cap triggers BEFORE 500 minutes when DID rental + usage hits cap
+    s_inr = replace(
+        load_settings(),
+        database_url="",
+        state_dir=tmp_path,
+        db_path=tmp_path / "inr_cap.db",
+        files_dir=tmp_path / "files_inr",
+        livekit_url="wss://medisync-test.livekit.cloud",
+        livekit_api_key="APIkeyTest",
+        livekit_api_secret="SecretTestMustStayServerSide1234567890",
+        telephony_provider="dotvoice",
+        insuracall_phone_number="+918000000002",
+        telephony_free_minutes_cap=500,
+        telephony_did_monthly_rental_inr=150.0,
+        telephony_estimated_per_min_inr=1.0,
+        telephony_hard_spend_cap_inr=200.0,
+    )
+    db_inr = Database(s_inr)
+    with db_inr.connect() as con:
+        con.execute(
+            "INSERT INTO insuracall_sessions(id, provider_call_sid, provider_name, started_at, duration_sec) VALUES ('s-inr','D-1','DOTVOICE',?,3600)",
+            (now_iso(),),  # 60 min * Rs 1.0 + Rs 150 rental = Rs 210 >= Rs 200 cap
+        )
+    g1 = ic.enforce_pstn_free_credit_guard(db_inr, s_inr)
+    assert g1["free_credits_exhausted"] is True
+    assert "HARD_INR_SPEND_CAP_REACHED" in g1["disabled_reasons"]
+
+    # 2. DID rental expiry protection triggers 48h before renewal window
+    soon_iso = (datetime.now(timezone.utc) + timedelta(hours=12)).isoformat()
+    s_exp = replace(s_inr, telephony_hard_spend_cap_inr=5000.0, telephony_did_expires_at=soon_iso, telephony_rental_guard_hours=48)
+    g2 = ic.enforce_pstn_free_credit_guard(None, s_exp)
+    assert g2["free_credits_exhausted"] is True
+    assert "DID_RENTAL_EXPIRY_WINDOW_AUTO_DISABLED" in g2["disabled_reasons"]
+
+    # 3. Live provider balance probe below minimum safety floor triggers auto-disable while WebRTC stays untouched
+    ic._PROVIDER_BALANCE_CACHE.update({"ts": 0.0, "url": "", "balance_inr": None, "status": "UNCONFIGURED"})
+
+    class _FakeResp:
+        status_code = 200
+        def json(self):
+            return {"balance": 35.0}
+
+    class _FakeClient:
+        def __init__(self, *a, **kw):
+            pass
+        def __enter__(self):
+            return self
+        def __exit__(self, *a):
+            return False
+        def get(self, *a, **kw):
+            return _FakeResp()
+
+    monkeypatch.setattr(ic.httpx, "Client", _FakeClient)
+    s_bal = replace(
+        s_inr,
+        telephony_hard_spend_cap_inr=5000.0,
+        telephony_balance_api_url="https://api.dotvoice.example/wallet",
+        telephony_min_balance_inr=50.0,
+    )
+    g3 = ic.enforce_pstn_free_credit_guard(None, s_bal)
+    assert g3["free_credits_exhausted"] is True
+    assert g3["live_balance_inr"] == 35.0
+    assert "LIVE_PROVIDER_BALANCE_BELOW_SAFETY_FLOOR" in g3["disabled_reasons"]
+    assert g3["webrtc_unaffected"] is True
+
+
 def test_clinical_heldout_12_category_safety_eval_and_package():
     out = run_clinical_eval_package(write_files=False)
     assert out["clinical_validation_status"] == "PENDING_INDEPENDENT_PHYSICIAN_REVIEW"

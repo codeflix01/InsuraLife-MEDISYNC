@@ -142,6 +142,7 @@ docker compose -f docker-compose.prod.yml up --build
 
 ## Documentation Index
 
+- [Free Backup Deployment & Service Trial Audit](docs/FREE_BACKUP_DEPLOYMENT_AND_QUOTA_AUDIT.md)
 - [Clinical Review Package](clinical_review_package/CLINICAL_REVIEW_PACKAGE.md) & [Clinician Feedback Form](clinical_review_package/CLINICIAN_FEEDBACK_FORM.md)
 - [Integration & Release Status](FINAL_RELEASE_STATUS.md) · [API Setup Guide](API_SETUP_GUIDE.md)
 - [Production Deployment & Backups](docs/DEPLOYMENT_AND_OPERATIONS.md) · [Architecture & Schema](docs/MEDISYNC_ARCHITECTURE_AND_API.md)

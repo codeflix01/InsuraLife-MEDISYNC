@@ -248,8 +248,23 @@ def evaluate_indian_pstn_providers(settings: Settings) -> dict[str, Any]:
                 ),
             },
             {
-                "provider": "Plivo (Zentrunk SIP — Preserved Optional Adapter)",
+                "provider": "CallerDesk / Startup India & C-DOT Telecom Sandbox (Govt-Supported Alternatives)",
                 "rank": 2,
+                "role": "Govt-supported Indian startup perks (CallerDesk Startup India IVR/DID grants ₹6k–₹16k) & C-DOT / DoT Regulatory Sandbox",
+                "indian_did_status": "REQUIRES_DPIIT_INCUBATOR_OR_ACADEMIC_APPROVAL",
+                "supports_bidirectional_ws": True,
+                "supports_sip_trunk_to_livekit": True,
+                "pros": [
+                    "CallerDesk Startup India grants bundle virtual DIDs & free minutes for recognized startups/incubators",
+                    "C-DOT / DoT Telecommunications Regulatory Sandbox & TTDF support institutional/academic telecom R&D testbeds",
+                ],
+                "blockers": [
+                    "Requires DPIIT startup registration, campus TBI incubator backing, or formal C-DOT/DoT research approval plus TRAI KYC.",
+                ],
+            },
+            {
+                "provider": "Plivo (Zentrunk SIP — Preserved Optional Adapter)",
+                "rank": 3,
                 "role": "Preserved adapter (`POST /api/insuracall/plivo/inbound`); paid India DID intentionally not pursued",
                 "indian_did_status": "OPTIONAL_NOT_PURSUED_PAID",
                 "supports_bidirectional_ws": True,

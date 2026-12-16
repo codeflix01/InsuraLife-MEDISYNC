@@ -112,6 +112,15 @@ def build_insuracall_router(database, orchestrator, settings, user_from_token, b
     def insuracall_status():
         return get_insuracall_provider_status(settings, database=database)
 
+    @router.get("/api/insuracall/telephony/budget-status")
+    def telephony_zero_spend_budget_status():
+        return {
+            "zero_expenditure_policy": True,
+            "telephony_provider": settings.telephony_provider or "NONE",
+            "livekit_webrtc_active": is_livekit_configured(settings),
+            **enforce_pstn_free_credit_guard(database, settings),
+        }
+
     @router.post("/api/insuracall/tts")
     async def insuracall_web_tts(body: VoiceTtsBody, user: dict = Depends(user_from_token)):
         audio_b64, st = await call_sarvam_tts_async(body.text, body.language, body.voice_gender, settings)
