@@ -16,11 +16,13 @@ const FEEDBACK_CRITERIA = [
   ['overall_usability', 'Overall product readiness'],
 ];
 
-export default function BenchmarksAndFeedbackView({ token, setNotice }) {
+export default function BenchmarksAndFeedbackView({ token = '', reviewToken = '', setNotice }) {
+  const isExternalInvite = Boolean(reviewToken);
   const [tab, setTab] = useState('clinical_audit'); // clinical_audit | benchmarks | feedback
   const [bench, setBench] = useState(null);
   const [fbData, setFbData] = useState(null);
   const [clinPkg, setClinPkg] = useState(null);
+  const [inviteUrl, setInviteUrl] = useState('');
   const [selectedCaseId, setSelectedCaseId] = useState('');
   const [revForm, setRevForm] = useState({
     reviewer_name: '',
@@ -40,6 +42,12 @@ export default function BenchmarksAndFeedbackView({ token, setNotice }) {
 
   const loadAll = async () => {
     try {
+      if (isExternalInvite) {
+        const cp = await request(`/api/clinical-review/external-package?review_token=${encodeURIComponent(reviewToken)}`, {});
+        setClinPkg(cp);
+        if (cp?.cases?.length && !selectedCaseId) setSelectedCaseId(cp.cases[0].id);
+        return;
+      }
       const [b, f, cp] = await Promise.all([
         request('/api/benchmarks/latest', {}, token),
         request('/api/feedback', {}, token),
@@ -56,7 +64,7 @@ export default function BenchmarksAndFeedbackView({ token, setNotice }) {
 
   useEffect(() => {
     loadAll();
-  }, [token]);
+  }, [token, reviewToken]);
 
   const submitCaseReview = async (e) => {
     e.preventDefault();
@@ -66,13 +74,16 @@ export default function BenchmarksAndFeedbackView({ token, setNotice }) {
     }
     setBusy(true);
     try {
+      const url = isExternalInvite
+        ? `/api/clinical-review/external-submit?review_token=${encodeURIComponent(reviewToken)}`
+        : '/api/clinical-review/submit';
       const res = await request(
-        '/api/clinical-review/submit',
+        url,
         {
           method: 'POST',
           body: JSON.stringify({ ...revForm, case_id: selectedCaseId || 'OVERALL' }),
         },
-        token
+        isExternalInvite ? '' : token
       );
       setRevForm({ ...revForm, correction_notes: '', consent_recorded: false });
       await loadAll();
@@ -81,6 +92,18 @@ export default function BenchmarksAndFeedbackView({ token, setNotice }) {
       setNotice(err.message || 'Could not submit clinical review.');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const generateInviteLink = async () => {
+    try {
+      const res = await request('/api/clinical-review/invite-token', { method: 'POST' }, token);
+      const full = `${window.location.origin}/${res.invite_query}`;
+      setInviteUrl(full);
+      try { await navigator.clipboard.writeText(full); } catch {}
+      setNotice('14-day External Physician Audit link generated & copied.');
+    } catch (err) {
+      setNotice(err.message || 'Could not generate invite link.');
     }
   };
 
@@ -179,17 +202,19 @@ export default function BenchmarksAndFeedbackView({ token, setNotice }) {
         </div>
       </div>
 
-      <div className="segmented-bar">
-        <button type="button" className={tab === 'clinical_audit' ? 'active' : ''} onClick={() => setTab('clinical_audit')}>
-          Physician Case Audit ({clinPkg?.cases?.length || 27} Cases)
-        </button>
-        <button type="button" className={tab === 'benchmarks' ? 'active' : ''} onClick={() => setTab('benchmarks')}>
-          Evaluation Benchmarks ({bench?.benchmark_version || 'v2'})
-        </button>
-        <button type="button" className={tab === 'feedback' ? 'active' : ''} onClick={() => setTab('feedback')}>
-          Product Feedback ({fbData?.external_review_status || 'Awaiting external review'})
-        </button>
-      </div>
+      {!isExternalInvite && (
+        <div className="segmented-bar">
+          <button type="button" className={tab === 'clinical_audit' ? 'active' : ''} onClick={() => setTab('clinical_audit')}>
+            Physician Case Audit ({clinPkg?.cases?.length || 27} Cases)
+          </button>
+          <button type="button" className={tab === 'benchmarks' ? 'active' : ''} onClick={() => setTab('benchmarks')}>
+            Evaluation Benchmarks ({bench?.benchmark_version || 'v2'})
+          </button>
+          <button type="button" className={tab === 'feedback' ? 'active' : ''} onClick={() => setTab('feedback')}>
+            Product Feedback ({fbData?.external_review_status || 'Awaiting external review'})
+          </button>
+        </div>
+      )}
 
       {tab === 'clinical_audit' && clinPkg && (
         <div className="stack-lg">
@@ -212,13 +237,25 @@ export default function BenchmarksAndFeedbackView({ token, setNotice }) {
               </div>
               <p className="small muted">{clinPkg.independent_clinical_validation?.restriction_note}</p>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap', marginTop: 8 }}>
+                {!isExternalInvite && (
+                  <button type="button" className="btn" onClick={generateInviteLink}>
+                    <Copy size={14} /> Copy 14-Day Physician Invite Link
+                  </button>
+                )}
                 <button type="button" className="btn secondary" onClick={copyInvitation}>
-                  <Copy size={14} /> Copy Physician Invitation
+                  <Copy size={14} /> Copy Invitation Text
                 </button>
-                <button type="button" className="btn secondary" onClick={() => downloadPdf('/api/clinical-review/export', 'medisync-clinical-review-package.json')}>
-                  <Download size={14} /> Export Review Dossier (JSON)
-                </button>
+                {!isExternalInvite && (
+                  <button type="button" className="btn secondary" onClick={() => downloadPdf('/api/clinical-review/export', 'medisync-clinical-review-package.json')}>
+                    <Download size={14} /> Export Review Dossier (JSON)
+                  </button>
+                )}
               </div>
+              {inviteUrl && (
+                <div className="subbox" style={{ marginTop: 8, wordBreak: 'break-all', fontSize: 12 }}>
+                  <b>Shareable Clinician Audit Link (zero patient data):</b> {inviteUrl}
+                </div>
+              )}
             </div>
           </div>
 

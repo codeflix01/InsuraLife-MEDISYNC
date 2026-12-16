@@ -242,6 +242,14 @@ def test_clinical_review_package_and_role_gated_submit(tmp_path):
     assert pkg2["independent_clinical_validation"]["status"] == "PHYSICIAN_REVIEWS_RECORDED"
     assert pkg2["independent_clinical_validation"]["verified_physician_review_count"] == 1
 
+    # Shareable 14-day Physician Review Invite Token flow (isolated, zero patient DB access)
+    inv = client.post("/api/clinical-review/invite-token").json()
+    assert inv["review_token"] and "?clinical_review_token=" in inv["invite_query"]
+    ext_pkg = client.get(f"/api/clinical-review/external-package?review_token={inv['review_token']}").json()
+    assert len(ext_pkg["cases"]) == 27
+    # Tampered token must fail 401
+    assert client.get("/api/clinical-review/external-package?review_token=bad.jwt.token").status_code == 401
+
 
 def test_livekit_voice_telemetry_and_barge_in_metrics(tmp_path):
     import asyncio

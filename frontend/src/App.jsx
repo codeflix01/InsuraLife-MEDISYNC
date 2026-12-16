@@ -2330,6 +2330,23 @@ export default function App() {
     }
   };
 
+  const [clinicalReviewToken] = useState(() => {
+    try {
+      return new URLSearchParams(window.location.search).get('clinical_review_token') || '';
+    } catch {
+      return '';
+    }
+  });
+  if (clinicalReviewToken) {
+    return (
+      <div style={{ maxWidth: 1120, margin: '24px auto', padding: '0 16px' }}>
+        {notice && <div className="notice">{notice}</div>}
+        <Suspense fallback={<div className="panel">Loading anonymized clinical review portal…</div>}>
+          <BenchmarksAndFeedbackView reviewToken={clinicalReviewToken} setNotice={setNotice} />
+        </Suspense>
+      </div>
+    );
+  }
   if (!session) return <Login onLogin={login} />;
 
   const role = identity?.role || 'customer';
@@ -2863,6 +2880,10 @@ export default function App() {
                   <button type="button" className="more-tile" onClick={() => setView('claims')}>
                     <div className="essential-icon peach"><ClipboardCheck size={19} /></div>
                     <div><b>Claims Pre-Check</b><span>Check hospital bill documentation</span></div>
+                  </button>
+                  <button type="button" className="more-tile" onClick={() => setView('benchmarks')}>
+                    <div className="essential-icon teal"><Award size={19} /></div>
+                    <div><b>Clinician Safety Review</b><span>27 anonymized cases &amp; doctor invite</span></div>
                   </button>
                 </div>
               </div>

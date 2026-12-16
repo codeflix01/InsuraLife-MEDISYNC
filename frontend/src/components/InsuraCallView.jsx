@@ -949,8 +949,27 @@ export default function InsuraCallView({ token, setNotice, setView, defaultLang 
               <button
                 type="button"
                 className={'insuracall-circle-btn ' + (showTextPanel ? 'active' : '')}
-                onClick={() => setShowTextPanel((s) => !s)}
-                aria-label="Toggle text chat"
+                onClick={async () => {
+                  const nextOpen = !showTextPanel;
+                  setShowTextPanel(nextOpen);
+                  if (nextOpen && callMode === 'livekit' && lkSession?.session_id) {
+                    try {
+                      const m = await request(
+                        `/api/insuracall/livekit/session/${lkSession.session_id}/metrics`,
+                        { headers: lkSession.control_token ? { 'X-Call-Control-Token': lkSession.control_token } : {} },
+                        token
+                      );
+                      console.info('[MEDISYNC_VOICE_METRICS_POLL]', m);
+                      const lastTurn = (m?.turns || []).at(-1) || {};
+                      setVoiceMetrics((prev) => ({
+                        ...(prev || {}),
+                        ...lastTurn,
+                        barge_in_count: m?.barge_in_count ?? prev?.barge_in_count ?? 0,
+                      }));
+                    } catch {}
+                  }
+                }}
+                aria-label="Text / Transcript"
                 title="Text / Transcript"
               >
                 <MessageSquare size={20} />

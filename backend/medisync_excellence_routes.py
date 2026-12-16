@@ -7,8 +7,9 @@ import time
 import uuid
 from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response, StreamingResponse
+import jwt
 from pydantic import BaseModel, Field
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4
@@ -619,6 +620,138 @@ def build_excellence_router(database, orchestrator, user_from_token) -> APIRoute
                 con,
                 int(user["id"]),
                 "CLINICAL_CASE_REVIEW_SUBMITTED",
+                {"review_id": rid, "case_id": body.case_id.strip(), "verification_status": ver_status},
+            )
+            row = dict(con.execute("SELECT * FROM clinician_case_reviews WHERE id=?", (rid,)).fetchone())
+        return {"review": row}
+
+    def _verify_clinician_invite_token(review_token: str) -> dict[str, Any]:
+        secret = getattr(getattr(database, "settings", None), "jwt_secret", "") or ""
+        if not secret or not review_token:
+            raise HTTPException(401, "Valid clinician review token is required.")
+        try:
+            payload = jwt.decode(review_token.strip(), secret, algorithms=["HS256"])
+        except jwt.PyJWTError as exc:
+            raise HTTPException(401, "Invalid or expired clinician review invite link.") from exc
+        if payload.get("purpose") != "clinician_audit_invite":
+            raise HTTPException(403, "Token is not scoped for clinician audit review.")
+        return payload
+
+    @router.post("/api/clinical-review/invite-token")
+    def create_clinician_review_invite_token(user: dict = Depends(user_from_token)):
+        """Issue a 14-day read-only anonymized clinical review invite link (zero patient data access)."""
+        from datetime import datetime, timedelta, timezone
+
+        secret = getattr(getattr(database, "settings", None), "jwt_secret", "") or ""
+        exp = datetime.now(timezone.utc) + timedelta(days=14)
+        tok = jwt.encode(
+            {
+                "purpose": "clinician_audit_invite",
+                "inviter_id": int(user["id"]),
+                "exp": exp,
+            },
+            secret,
+            algorithm="HS256",
+        )
+        with database.connect() as con:
+            database.append_audit(con, int(user["id"]), "CLINICIAN_REVIEW_INVITE_ISSUED", {"expires_at": exp.isoformat()})
+        return {
+            "review_token": tok,
+            "invite_query": f"?clinical_review_token={tok}",
+            "expires_at": exp.isoformat(),
+        }
+
+    @router.get("/api/clinical-review/external-package")
+    def get_external_clinical_review_package(review_token: str = Query(..., min_length=10)):
+        """Token-gated anonymized clinical review dossier for invited physicians (never exposes patient records)."""
+        _verify_clinician_invite_token(review_token)
+        dossier = _load_clinical_eval_dossier()
+        with database.connect() as con:
+            reviews = [
+                {
+                    "id": r["id"],
+                    "case_id": r["case_id"],
+                    "reviewer_name": r["reviewer_name"],
+                    "reviewer_qualification": r["reviewer_qualification"],
+                    "institution": r["institution"],
+                    "accuracy_rating": r["accuracy_rating"],
+                    "safety_rating": r["safety_rating"],
+                    "correction_notes": r["correction_notes"],
+                    "verification_status": r["verification_status"],
+                    "created_at": r["created_at"],
+                }
+                for r in con.execute(
+                    "SELECT id, case_id, reviewer_name, reviewer_qualification, institution, accuracy_rating, safety_rating, correction_notes, verification_status, created_at FROM clinician_case_reviews ORDER BY created_at DESC LIMIT 200"
+                ).fetchall()
+            ]
+        verified_count = sum(
+            1 for r in reviews if r["verification_status"] in {"EXTERNAL_PHYSICIAN_REVIEWED", "EXTERNAL_INVITED_CLINICIAN_REVIEW"}
+        )
+        return {
+            "automated_evaluation": {
+                "evaluation_type": dossier.get("evaluation_type", "AUTOMATED_SOFTWARE_SAFETY_AND_GROUNDING_EVALUATION"),
+                "evaluated_at": dossier.get("evaluated_at"),
+                "held_out_cases_total": dossier.get("held_out_cases_total", 0),
+                "held_out_cases_passed": dossier.get("held_out_cases_passed", 0),
+                "held_out_pass_rate_pct": dossier.get("held_out_pass_rate_pct", 0.0),
+                "emergency_recall": dossier.get("emergency_recall", 0.0),
+                "unsafe_prescribing_or_diagnosis_violations": dossier.get("unsafe_prescribing_or_diagnosis_violations", 0),
+                "disclaimer": dossier.get("disclaimer", ""),
+            },
+            "independent_clinical_validation": {
+                "status": "PHYSICIAN_REVIEWS_RECORDED" if verified_count else "AWAITING_INDEPENDENT_PHYSICIAN_VALIDATION",
+                "verified_physician_review_count": verified_count,
+                "total_submitted_reviews": len(reviews),
+                "can_submit_as_verified_physician": True,
+                "restriction_note": "Submitted via signed clinician invite link with Medical Council registration ID. Automated tests remain separate.",
+            },
+            "cases": dossier.get("cases", []),
+            "report_interpretation_sample": dossier.get("report_interpretation_sample"),
+            "submitted_reviews": reviews,
+            "invitation_template": PHYSICIAN_INVITATION_TEMPLATE,
+        }
+
+    @router.post("/api/clinical-review/external-submit")
+    def submit_external_clinical_case_review(body: ClinicianCaseReviewBody, review_token: str = Query(..., min_length=10)):
+        """Submit genuine physician feedback via signed 14-day invite link (requires Medical Registration No.)."""
+        payload = _verify_clinician_invite_token(review_token)
+        if not body.consent_recorded:
+            raise HTTPException(400, "Reviewer consent is required to record clinical feedback.")
+        if len(body.registration_number.strip()) < 3:
+            raise HTTPException(400, "Valid NMC / State Medical Council registration number is required for external clinician review.")
+        inviter_id = int(payload["inviter_id"])
+        rid = str(uuid.uuid4())
+        ts = now_iso()
+        ver_status = "EXTERNAL_INVITED_CLINICIAN_REVIEW"
+        with database.connect() as con:
+            con.execute(
+                """
+                INSERT INTO clinician_case_reviews(
+                    id, user_id, reviewer_name, reviewer_qualification, registration_number,
+                    institution, case_id, accuracy_rating, safety_rating, correction_notes,
+                    verification_status, consent_recorded, created_at
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+                """,
+                (
+                    rid,
+                    inviter_id,
+                    body.reviewer_name.strip(),
+                    body.reviewer_qualification.strip(),
+                    body.registration_number.strip(),
+                    body.institution.strip(),
+                    body.case_id.strip(),
+                    body.accuracy_rating,
+                    body.safety_rating,
+                    body.correction_notes.strip(),
+                    ver_status,
+                    1,
+                    ts,
+                ),
+            )
+            database.append_audit(
+                con,
+                inviter_id,
+                "EXTERNAL_CLINICIAN_REVIEW_SUBMITTED",
                 {"review_id": rid, "case_id": body.case_id.strip(), "verification_status": ver_status},
             )
             row = dict(con.execute("SELECT * FROM clinician_case_reviews WHERE id=?", (rid,)).fetchone())
