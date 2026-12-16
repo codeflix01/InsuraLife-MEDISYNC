@@ -406,6 +406,7 @@ def test_livekit_sip_dispatch_and_international_disclosure():
         speech_api_key="sarvam_test",
         telephony_provider="livekit_phone",
         insuracall_phone_number="+12402127053",
+        telephony_zero_spend_fail_closed=False,
     )
     st = get_insuracall_provider_status(s)
     assert st["telephony_configured"] is True

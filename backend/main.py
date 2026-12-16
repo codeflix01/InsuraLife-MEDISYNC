@@ -566,6 +566,8 @@ def readiness():
     from response_validator import get_llm_availability_summary
 
     llm_avail = get_llm_availability_summary()
+    from insuracall import get_insuracall_provider_status
+    call_st = get_insuracall_provider_status(SETTINGS, database=DATABASE)
     ready = checks["database"] and checks["upload_dir"]
     status_code = 200 if ready else 503
     return JSONResponse(
@@ -573,7 +575,8 @@ def readiness():
         content={
             "ready": ready,
             "checks": checks,
-            "telephony_configured": bool(SETTINGS.insuracall_phone_number and SETTINGS.telephony_api_key),
+            "document_blob_persistence": bool(SETTINGS.persist_doc_blobs_in_db),
+            "telephony_configured": bool(call_st.get("telephony_configured")),
             "speech_configured": bool(SETTINGS.speech_api_key),
             "livekit_configured": bool(SETTINGS.livekit_url and SETTINGS.livekit_api_key and SETTINGS.livekit_api_secret),
             "llm_configured": bool(llm_avail["configured"]),
@@ -2363,6 +2366,15 @@ async def upload_report(purpose: str = Form(...), file: UploadFile = File(...), 
             "INSERT INTO documents(id, user_id, purpose, filename, filepath, verification, uploaded_at, dependent_id) VALUES(?,?,?,?,?,?,?,?)",
             (doc_id, user["id"], purpose, Path(file.filename or "report").name, str(path), json.dumps(result), ts, ""),
         )
+        if SETTINGS.persist_doc_blobs_in_db:
+            DATABASE.save_document_blob(
+                con,
+                doc_id,
+                user["id"],
+                Path(file.filename or "report").name,
+                data,
+                hashlib.sha256(data).hexdigest(),
+            )
 
         # Hard source-verification & patient-binding gate: ONLY SOURCE_VERIFIED reports update authoritative verified `risks`!
         is_mismatched = bool(result.get("metadata", {}).get("patient_mismatch_detected"))
@@ -2758,10 +2770,16 @@ def reanalyze_report(doc_id: str, user: dict = Depends(customer)):
         d = con.execute("SELECT * FROM documents WHERE id=? AND user_id=?", (doc_id, user["id"])).fetchone()
         if not d:
             raise HTTPException(404, "Document not found")
-    fp = Path(d["filepath"])
+        fp = Path(d["filepath"])
+        data = fp.read_bytes() if fp.exists() else DATABASE.load_document_blob(con, doc_id)
+    if not data:
+        raise HTTPException(404, "Stored document file no longer exists on disk or backup blob store")
     if not fp.exists():
-        raise HTTPException(404, "Stored document file no longer exists on disk")
-    data = fp.read_bytes()
+        try:
+            fp.parent.mkdir(parents=True, exist_ok=True)
+            fp.write_bytes(data)
+        except OSError:
+            pass
     try:
         refreshed = inspect_document(
             data,
@@ -2883,12 +2901,22 @@ def assign_report_to_dependent(doc_id: str, body: AssignDependentBody, user: dic
 def download(doc_id: str, user: dict = Depends(user_from_token)):
     with DATABASE.connect() as con:
         d = con.execute("SELECT * FROM documents WHERE id=?", (doc_id,)).fetchone()
-    if not d:
-        raise HTTPException(404, "Document not found")
-    if user["role"] != "insurer" and d["user_id"] != user["id"]:
-        raise HTTPException(403, "Access denied")
+        if not d:
+            raise HTTPException(404, "Document not found")
+        if user["role"] != "insurer" and d["user_id"] != user["id"]:
+            raise HTTPException(403, "Access denied")
+        fp = Path(d["filepath"])
+        blob_bytes = None if fp.exists() else DATABASE.load_document_blob(con, doc_id)
     audit(user, "PRIVATE_REPORT_READ", {"id": doc_id})
-    return FileResponse(d["filepath"], filename=d["filename"], media_type="application/octet-stream")
+    if fp.exists():
+        return FileResponse(fp, filename=d["filename"], media_type="application/octet-stream")
+    if blob_bytes is not None:
+        return Response(
+            content=blob_bytes,
+            media_type="application/octet-stream",
+            headers={"Content-Disposition": f'attachment; filename="{Path(d["filename"]).name}"'},
+        )
+    raise HTTPException(404, "Stored document file no longer exists")
 
 
 @app.get("/api/insurer/evidence-queue")

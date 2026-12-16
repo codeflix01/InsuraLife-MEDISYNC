@@ -125,19 +125,36 @@ def test_telephony_auto_disables_when_free_credits_exhausted(tmp_path):
     from db import Database, now_iso
     from insuracall import get_insuracall_provider_status
 
-    s = replace(
-        load_settings(),
+    base = load_settings()
+    assert base.telephony_zero_spend_fail_closed is True
+    assert base.telephony_promo_credits_verified is False
+
+    # Fail-closed BY DEFAULT: even with provider + DID set, unverified balance/expiry/promo keeps PSTN disabled
+    s_default = replace(
+        base,
         database_url="",
         state_dir=tmp_path,
-        db_path=tmp_path / "credit_cap.db",
-        files_dir=tmp_path / "files",
+        db_path=tmp_path / "credit_default.db",
+        files_dir=tmp_path / "files_def",
         livekit_url="wss://medisync-test.livekit.cloud",
         livekit_api_key="APIkeyTest",
         livekit_api_secret="SecretTestMustStayServerSide1234567890",
         telephony_provider="dotvoice",
         insuracall_phone_number="+918000000001",
+    )
+    st_fail_closed = get_insuracall_provider_status(s_default, database=Database(s_default))
+    assert st_fail_closed["telephony_configured"] is False
+    assert "PROMOTIONAL_CREDITS_ELIGIBILITY_UNVERIFIED" in st_fail_closed["free_credit_guard"]["disabled_reasons"]
+    assert "LIVE_PROVIDER_BALANCE_UNVERIFIED_FAIL_CLOSED" in st_fail_closed["free_credit_guard"]["disabled_reasons"]
+    assert "DID_RENTAL_EXPIRY_UNVERIFIED_FAIL_CLOSED" in st_fail_closed["free_credit_guard"]["disabled_reasons"]
+
+    s = replace(
+        s_default,
+        db_path=tmp_path / "credit_cap.db",
+        files_dir=tmp_path / "files",
         telephony_free_minutes_cap=10,
         telephony_auto_disable_on_exhaustion=True,
+        telephony_zero_spend_fail_closed=False,
     )
     db = Database(s)
     st_before = get_insuracall_provider_status(s, database=db)
@@ -182,6 +199,7 @@ def test_zero_spend_telephony_inr_cap_expiry_and_balance_floor(tmp_path, monkeyp
         telephony_did_monthly_rental_inr=150.0,
         telephony_estimated_per_min_inr=1.0,
         telephony_hard_spend_cap_inr=200.0,
+        telephony_zero_spend_fail_closed=False,
     )
     db_inr = Database(s_inr)
     with db_inr.connect() as con:
@@ -224,12 +242,72 @@ def test_zero_spend_telephony_inr_cap_expiry_and_balance_floor(tmp_path, monkeyp
         telephony_hard_spend_cap_inr=5000.0,
         telephony_balance_api_url="https://api.dotvoice.example/wallet",
         telephony_min_balance_inr=50.0,
+        telephony_zero_spend_fail_closed=True,
+        telephony_promo_credits_verified=True,
+        telephony_did_expires_at=(datetime.now(timezone.utc) + timedelta(days=20)).isoformat(),
     )
     g3 = ic.enforce_pstn_free_credit_guard(None, s_bal)
     assert g3["free_credits_exhausted"] is True
     assert g3["live_balance_inr"] == 35.0
     assert "LIVE_PROVIDER_BALANCE_BELOW_SAFETY_FLOOR" in g3["disabled_reasons"]
     assert g3["webrtc_unaffected"] is True
+
+
+def test_backup_stateless_blob_persistence_and_render_blueprint(tmp_path):
+    import uuid
+    from fastapi.testclient import TestClient
+    import main as app_main
+
+    repo_root = Path(__file__).resolve().parents[2]
+    render_yml = (repo_root / "render.yaml").read_text(encoding="utf-8")
+    assert "plan: free" in render_yml
+    assert "INSURALIFE_PERSIST_BLOBS_IN_DB" in render_yml
+    assert "TELEPHONY_ZERO_SPEND_FAIL_CLOSED" in render_yml
+    assert "WEB_CONCURRENCY" in render_yml
+
+    sample_pdf = (repo_root / "sample-reports" / "01_verified_baseline.pdf").read_bytes()
+    client = TestClient(app_main.app)
+    uname = f"blobqa_render_{uuid.uuid4().hex[:8]}"
+    r_reg = client.post(
+        "/api/auth/register",
+        json={"username": uname, "password": "BlobPass!123", "display_name": "Blob QA", "consent_phi": True},
+    )
+    assert r_reg.status_code == 200
+    tok = r_reg.json()["token"]
+    hdr = {"Authorization": f"Bearer {tok}"}
+
+    r_up = client.post(
+        "/api/reports/upload",
+        data={"purpose": "baseline"},
+        files={"file": ("01_verified_baseline.pdf", sample_pdf, "application/pdf")},
+        headers=hdr,
+    )
+    assert r_up.status_code == 200
+    doc_id = r_up.json()["document_id"]
+
+    # Simulate ephemeral dyno sleep/wipe by removing file from disk
+    with app_main.DATABASE.connect() as con:
+        row = con.execute("SELECT filepath FROM documents WHERE id=?", (doc_id,)).fetchone()
+    disk_path = Path(row["filepath"])
+    assert disk_path.exists()
+    disk_path.unlink()
+    assert not disk_path.exists()
+
+    # Download and re-analysis must transparently restore from DB document_blobs without error
+    r_dl = client.get(f"/api/reports/{doc_id}/download", headers=hdr)
+    assert r_dl.status_code == 200
+    assert r_dl.content == sample_pdf
+
+    # Re-unlink and test reanalyze recovery directly from blob store
+    disk_path.unlink(missing_ok=True)
+    r_re = client.post(f"/api/reports/{doc_id}/reanalyze", headers=hdr)
+    assert r_re.status_code == 200
+
+    # Delete synthetic user cleanly (FK ON DELETE CASCADE removes DB blobs)
+    r_del = client.post("/api/auth/delete-account", json={"confirm_text": "DELETE", "password": "BlobPass!123"}, headers=hdr)
+    assert r_del.status_code == 200
+    with app_main.DATABASE.connect() as con:
+        assert con.execute("SELECT 1 FROM document_blobs WHERE document_id=?", (doc_id,)).fetchone() is None
 
 
 def test_clinical_heldout_12_category_safety_eval_and_package():

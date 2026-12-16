@@ -1326,6 +1326,27 @@ class Database:
                     (18, "clinician_case_reviews_validation_portal", now_iso()),
                 )
 
+            if 19 not in applied:
+                con.executescript(
+                    """
+                    CREATE TABLE IF NOT EXISTS document_blobs (
+                        document_id TEXT PRIMARY KEY,
+                        user_id INTEGER NOT NULL,
+                        filename TEXT NOT NULL,
+                        mime_type TEXT DEFAULT 'application/octet-stream',
+                        content_b64 TEXT NOT NULL,
+                        sha256 TEXT DEFAULT '',
+                        created_at TEXT NOT NULL,
+                        FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE CASCADE
+                    );
+                    CREATE INDEX IF NOT EXISTS idx_doc_blobs_user ON document_blobs(user_id);
+                    """
+                )
+                con.execute(
+                    "INSERT INTO schema_migrations(version, name, applied_at) VALUES(?,?,?)",
+                    (19, "persistent_document_blobs_stateless_backup", now_iso()),
+                )
+
             # Seed versioned synthetic product catalogue if empty
             ts = now_iso()
             for p in SYNTHETIC_POLICY_TERMS:
@@ -1421,6 +1442,28 @@ class Database:
             ),
         )
         return pid
+
+    def save_document_blob(self, con: sqlite3.Connection, document_id: str, user_id: int, filename: str, raw_bytes: bytes, sha256: str = "") -> None:
+        import base64
+        b64 = base64.b64encode(raw_bytes).decode("ascii")
+        con.execute(
+            """
+            INSERT INTO document_blobs(document_id, user_id, filename, mime_type, content_b64, sha256, created_at)
+            VALUES (?,?,?,?,?,?,?)
+            ON CONFLICT(document_id) DO UPDATE SET content_b64=excluded.content_b64, sha256=excluded.sha256
+            """,
+            (document_id, user_id, filename, "application/octet-stream", b64, sha256, now_iso()),
+        )
+
+    def load_document_blob(self, con: sqlite3.Connection, document_id: str) -> bytes | None:
+        import base64
+        row = con.execute("SELECT content_b64 FROM document_blobs WHERE document_id=?", (document_id,)).fetchone()
+        if not row or not row["content_b64"]:
+            return None
+        try:
+            return base64.b64decode(row["content_b64"])
+        except Exception:
+            return None
 
     def get_active_policy(self, con: sqlite3.Connection, user_id: int) -> dict | None:
         """Return active policy ONLY if one genuinely exists in DB.
@@ -1601,3 +1644,25 @@ class Database:
             ),
         )
         return pid
+
+    def save_document_blob(self, con: sqlite3.Connection, document_id: str, user_id: int, filename: str, raw_bytes: bytes, sha256: str = "") -> None:
+        import base64
+        b64 = base64.b64encode(raw_bytes).decode("ascii")
+        con.execute(
+            """
+            INSERT INTO document_blobs(document_id, user_id, filename, mime_type, content_b64, sha256, created_at)
+            VALUES (?,?,?,?,?,?,?)
+            ON CONFLICT(document_id) DO UPDATE SET content_b64=excluded.content_b64, sha256=excluded.sha256
+            """,
+            (document_id, user_id, filename, "application/octet-stream", b64, sha256, now_iso()),
+        )
+
+    def load_document_blob(self, con: sqlite3.Connection, document_id: str) -> bytes | None:
+        import base64
+        row = con.execute("SELECT content_b64 FROM document_blobs WHERE document_id=?", (document_id,)).fetchone()
+        if not row or not row["content_b64"]:
+            return None
+        try:
+            return base64.b64decode(row["content_b64"])
+        except Exception:
+            return None

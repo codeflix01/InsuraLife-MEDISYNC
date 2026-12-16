@@ -496,7 +496,8 @@ def enforce_pstn_free_credit_guard(database: Database | None, settings: Settings
     min_bal_inr = float(getattr(settings, "telephony_min_balance_inr", 50.0) or 0.0)
     guard_hours = max(0, int(getattr(settings, "telephony_rental_guard_hours", 48) or 0))
     expires_raw = (getattr(settings, "telephony_did_expires_at", "") or "").strip()
-    fail_closed = bool(getattr(settings, "telephony_zero_spend_fail_closed", False))
+    fail_closed = bool(getattr(settings, "telephony_zero_spend_fail_closed", True))
+    promo_verified = bool(getattr(settings, "telephony_promo_credits_verified", False))
 
     used_sec = 0
     if database is not None:
@@ -518,6 +519,8 @@ def enforce_pstn_free_credit_guard(database: Database | None, settings: Settings
     est_spend_inr = round((did_rental_inr if has_did else 0.0) + (billed_min_est * per_min_inr), 2)
 
     reasons: list[str] = []
+    if fail_closed and not promo_verified:
+        reasons.append("PROMOTIONAL_CREDITS_ELIGIBILITY_UNVERIFIED")
     if auto_disable and cap_min > 0 and used_min >= cap_min:
         reasons.append("FREE_MINUTE_CAP_REACHED")
     if auto_disable and hard_inr_cap > 0 and has_did and est_spend_inr >= hard_inr_cap:
@@ -533,20 +536,27 @@ def enforce_pstn_free_credit_guard(database: Database | None, settings: Settings
             if auto_disable and hours_until_expiry <= guard_hours:
                 reasons.append("DID_RENTAL_EXPIRY_WINDOW_AUTO_DISABLED")
         except ValueError:
-            if auto_disable and fail_closed:
+            if fail_closed:
                 reasons.append("INVALID_DID_EXPIRY_FAIL_CLOSED")
+    elif fail_closed:
+        reasons.append("DID_RENTAL_EXPIRY_UNVERIFIED_FAIL_CLOSED")
 
     bal_info = _probe_live_provider_balance(settings)
     if bal_info["configured"]:
         if bal_info["balance_inr"] is not None:
             if auto_disable and float(bal_info["balance_inr"]) <= min_bal_inr:
                 reasons.append("LIVE_PROVIDER_BALANCE_BELOW_SAFETY_FLOOR")
-        elif auto_disable and fail_closed:
+        elif fail_closed:
             reasons.append("LIVE_PROVIDER_BALANCE_UNVERIFIED_FAIL_CLOSED")
+    elif fail_closed:
+        reasons.append("LIVE_PROVIDER_BALANCE_UNVERIFIED_FAIL_CLOSED")
 
     exhausted = bool(reasons)
     return {
         "free_credit_auto_disable": auto_disable,
+        "fail_closed_default": fail_closed,
+        "promo_credits_only": True,
+        "promo_credits_verified": promo_verified,
         "free_minutes_cap": cap_min,
         "pstn_minutes_used": used_min,
         "estimated_spend_inr": est_spend_inr,
@@ -582,7 +592,7 @@ def get_insuracall_provider_status(settings: Settings, database: Database | None
     has_wss = bool(settings.public_audio_websocket_url and settings.public_audio_websocket_url.startswith("wss://"))
     has_webhook = bool(settings.public_webhook_url and settings.public_webhook_url.startswith("https://"))
 
-    if credit_guard["free_credits_exhausted"]:
+    if raw_has_tel and credit_guard["free_credits_exhausted"]:
         svc_status = "PSTN_AUTO_DISABLED_FREE_CREDITS_EXHAUSTED"
     elif has_tel and provider_clean in {"dotvoice", "livekit_phone", "livekit_sip"} and has_speech:
         svc_status = "INDIAN_SIP_READY_REQUIRES_INBOUND_TEST"

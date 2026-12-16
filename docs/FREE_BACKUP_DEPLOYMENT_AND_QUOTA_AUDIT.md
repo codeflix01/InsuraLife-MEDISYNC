@@ -1,6 +1,6 @@
-# InsuraLife MEDISYNC — Service Trial Audit & Zero-Expenditure Free Backup Strategy
+# InsuraLife MEDISYNC — Service Trial Audit, OCR RAM Benchmark & Verified ₹0 Backup Strategy
 
-This runbook documents the verified free-tier limits, trial expirations, billing protections, and zero-cost migration paths for every service currently used by **InsuraLife MEDISYNC** (strict `₹0` expenditure target).
+This runbook documents the verified free-tier limits, trial expirations, fail-closed billing protections, actual measured OCR RSS memory, PostgreSQL medical blob persistence, and zero-cost migration paths for **InsuraLife MEDISYNC** (strict `₹0` expenditure target).
 
 ---
 
@@ -8,34 +8,38 @@ This runbook documents the verified free-tier limits, trial expirations, billing
 
 | Component | Current Provider & Tier | Verified Remaining Allowance / Limit | Auto-Charge / Risk | Mitigation Implemented |
 | :--- | :--- | :--- | :--- | :--- |
-| **Backend + Persistent Volume + Postgres** | Railway (`Trial`) | **`~$4.90` / `30 days` remaining** | Service pauses/stops once trial ends unless card added | Do NOT add card; migrate cleanly using Section 2 before expiry |
-| **Frontend + PWA Hosting** | Vercel (`Hobby`) | **`$0/mo` free** (`100 GB` bandwidth/mo) | Non-commercial free tier (no card attached) | Backup: **Cloudflare Pages** (`$0`, unlimited bandwidth) |
-| **Real-Time Voice Transport** | LiveKit Cloud (`Build`) | **`$0/mo`**, `1,000` agent mins/mo, hard cap | Stops safely on exhaustion (`$0.00` invoice) | Multi-room quota cap (`MAX_CONCURRENT_LIVEKIT_SESSIONS=3`, `15-min` JWT) |
-| **Primary LLM Inference** | Google AI Studio (`gemini-3.5-flash-lite`) | Free RPM/RPD quota tier | No card linked; returns HTTP `429` if exceeded | Bounded exponential backoff + `DEGRADED_DETERMINISTIC_RAG` + emergency red-flag immunity |
+| **Backend + Persistent Volume + Postgres** | Railway (`Trial`) | **`~$4.90` / `30 days` remaining** | Service pauses/stops once trial ends unless card added | Verified backup (`render.yaml` + Neon + DB blob store); **do NOT migrate until Neon/Render passes end-to-end staging** |
+| **Frontend + PWA Hosting** | Vercel (`Hobby`) | **`$0/mo` free** (`100 GB` bandwidth/mo) | Non-commercial free tier (no card attached) | Backup: **Cloudflare Pages** (`$0`) |
+| **Real-Time Voice Transport** | LiveKit Cloud (`Build`) | **`$0/mo`**, `1,000` agent mins/mo, hard cap | Stops safely on exhaustion (`$0.00` invoice) | `MAX_CONCURRENT_LIVEKIT_SESSIONS=3`, `15-min` JWT, `medisync-sip-agent` thread worker |
+| **Primary LLM Inference** | Google AI Studio (`gemini-3.5-flash-lite`) | Free RPM/RPD quota tier | No card linked; returns HTTP `429` if exceeded | Exponential backoff + `DEGRADED_DETERMINISTIC_RAG` + emergency red-flag immunity |
 | **Indic Speech (STT/TTS)** | Sarvam AI (`saarika:v2.5` + `bulbul:v3`) | Prepaid developer signup credits | Stops at `₹0` prepaid balance (never auto-charges without card) | Automatic browser Web Speech API (`SpeechRecognition` + `speechSynthesis`) fallback |
-| **Healthcare Maps & Routing** | OpenStreetMap (`Nominatim`, `Overpass`, `OSRM`) | **`₹0` ODbL free** | Rate-limit protection needed | `>=1.05s` polite throttle + `1800s` LRU cache + Google Maps keys unprovisioned |
-| **PSTN Telephony (`+91` DID)** | Inactive (`LiveKit WebRTC` active) | `₹0` spent (`DotVoice` `₹500` evaluation pending user signup) | Monthly DID renewal (`₹150/mo`) or balance exhaustion risk if activated | **4-Layer Zero-Spend Guard**: `TELEPHONY_HARD_SPEND_CAP_INR=450`, `TELEPHONY_MIN_BALANCE_INR=50`, `TELEPHONY_DID_EXPIRES_AT` 48h pre-expiry cutoff, live balance probe |
+| **Healthcare Maps & Routing** | OpenStreetMap (`Nominatim`, `Overpass`, `OSRM`) | **`₹0` ODbL free** | Rate-limit protection needed | `>=1.05s` polite throttle + `1800s` LRU cache |
+| **PSTN Telephony (`+91` DID)** | **FAIL-CLOSED (`DISABLED`)** | `₹0` spent | Potential silent DID auto-renewal or balance drain | **Fail-closed BY DEFAULT**: requires `TELEPHONY_PROMO_CREDITS_VERIFIED=true`, live `TELEPHONY_BALANCE_API_URL`, AND verified `TELEPHONY_DID_EXPIRES_AT` > 48h away alongside `₹450` hard promo cap |
 
 ---
 
-## 2. Verified ₹0 Backup Migration Targets (Zero Code Changes Required)
+## 2. Actual Backup Hosting Compatibility & Measured RAM Proof
 
-Because `backend/Dockerfile` (`python:3.12-slim` + `tesseract-ocr`) and `postgres_adapter.py` are completely portable, migrating off Railway before the 30-day trial expires takes under 15 minutes with zero code rewrites:
+### A. Measured Memory Footprint vs. Render Free `512 MB` Limit
+Measured directly using `psutil` on Python 3.12 (`task-3356` / `task-3363`):
+- **Process Baseline:** `17.0 MB` RSS
+- **After Loading FastAPI + All 8 Agents + RAG + ML Registry (`import main`):** **`257.6 MB` RSS**
+- **After Digital PDF Extraction (`01_verified_baseline.pdf` via PyMuPDF/pikepdf):** **`264.7 MB` RSS**
+- **After Scanned Image RapidOCR ONNX Inference (`scan.png` extracting `HbA1c 7.4 %`):** **`305.8 MB` RSS** (`~206 MB` headroom below Render Free's `512 MB` cap)
+- **Production Concurrency Guard (`render.yaml`):** Enforces `WEB_CONCURRENCY=1` and `OMP_NUM_THREADS=1` so concurrent requests stay safely below `512 MB`.
 
-### A. Database Backup: **Neon Serverless PostgreSQL** (`₹0/mo`)
-- **Free Limits:** `1 GB` storage per project, `100 CU-hours/month`, `5 GB` egress/month, scale-to-zero after `5` min idle.
-- **No Surprise Charges:** Automatically suspends compute if monthly CU/egress cap hits rather than billing overages.
-- **Migration Command:** `pg_dump "$RAILWAY_DATABASE_URL" > medisync_backup.sql` then `psql "$NEON_DATABASE_URL" < medisync_backup.sql` and update `DATABASE_URL` env var.
+### B. Ephemeral-Disk-Safe Document Storage (`document_blobs` in PostgreSQL)
+Free web hosting (Render Free) uses **ephemeral container disks** that wipe on spin-down. To preserve uploaded medical reports cleanly with `₹0` external object storage fees:
+- Database migration `19` adds `document_blobs` (`ON DELETE CASCADE` with user deletion).
+- Setting `INSURALIFE_PERSIST_BLOBS_IN_DB=true` (default) persists uploaded PDFs/images inside PostgreSQL (`Neon` free `1 GB` tier — zero card needed) and transparently restores downloads and re-analysis when local disk is wiped.
 
-### B. Backend Backup: **Render Free Web Service** (`₹0/mo`)
-- **Free Limits:** `750 compute hours/month` Docker web service (spins down after `15` min idle; ~30s cold wake).
-- **Important Note:** Do **not** use Render's 30-day expiring Postgres free add-on — point `DATABASE_URL` directly to **Neon PostgreSQL** instead, and run `/api/ready` warmup before live judging.
-- **Secondary Options:** **Koyeb Nano** (`1` free `512 MB` service in Frankfurt/DC; requires verification hold card) or local/demo **Docker Compose** (`docker compose -f docker-compose.prod.yml up --build`).
+### C. Backup Deployment Procedure (Pre-Migration Verification Required)
+1. Provision a free **Neon Serverless PostgreSQL** project (`1 GB` storage, `100 CU-hours/mo` free, auto-suspends instead of charging overages).
+2. Create a **Render Free Web Service** from [`render.yaml`](../render.yaml) (`WEB_CONCURRENCY=1`, `OMP_NUM_THREADS=1`) pointing `DATABASE_URL` to Neon and copying non-paid env keys (`LIVEKIT_*`, `GEMINI_API_KEY`, `SPEECH_*`).
+3. Verify `/api/ready`, OCR upload + sleep/restart blob recovery, PostgreSQL persistence, and LiveKit WebRTC call session **before** touching DNS/Vercel `VITE_API_BASE` or retiring Railway.
 
-### C. LLM & Speech Fallbacks (`₹0/mo`)
-- **LLM Drop-in (`LLM_API_URL` + `LLM_API_KEY` + `LLM_MODEL`):** Supports **Groq Free Tier** (`~30 RPM`, `~1,000 RPD`, `~8K TPM`), **OpenRouter `:free` tier** (`20 RPM`, `50 RPD`), or local **Ollama** (`OLLAMA_MODEL`), plus deterministic safety guardrails if all cloud LLMs are unavailable.
-- **Speech Drop-in:** Browser native Web Speech API (`SpeechRecognition` + `speechSynthesis`) already activates seamlessly if Sarvam credits reach zero.
+---
 
-### D. Government-Supported India `+91` Alternatives (If DotVoice Requires Payment)
-1. **CallerDesk via Startup India / Incubator Grants:** Up to `₹6,000–₹16,000` free virtual DID & IVR perks for DPIIT-recognized startups or incubator-backed teams (requires formal startup/TRAI KYC).
-2. **C-DOT (Centre for Development of Telematics) / DoT Telecommunications Regulatory Sandbox & TTDF:** Official Government of India testbed support for recognized universities, research institutions, and R&D projects building indigenous telecom/VoIP health services.
+## 3. Government-Supported `+91` Alternatives (If DotVoice Requires Payment)
+1. **CallerDesk via Startup India / Incubator Grants:** `₹6,000–₹16,000` free virtual DID & IVR perks for DPIIT-registered startups or incubator teams (formal KYC required).
+2. **C-DOT (Centre for Development of Telematics) / DoT Regulatory Sandbox & TTDF:** Official Government of India telecom R&D testbed support for recognized universities and startups.

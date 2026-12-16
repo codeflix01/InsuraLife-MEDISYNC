@@ -1,0 +1,49 @@
+# Render Zero-Cost Backup Blueprint (Render Free 512MB Docker + Neon Serverless PostgreSQL)
+# Keep Railway active until verified end-to-end against Neon + LiveKit + Render.
+services:
+  - type: web
+    name: insuralife-medisync-backup
+    runtime: docker
+    dockerfilePath: ./backend/Dockerfile
+    dockerContext: .
+    plan: free
+    healthCheckPath: /api/ready
+    envVars:
+      - key: INSURALIFE_ENV
+        value: production
+      - key: INSURALIFE_MODE
+        value: PRODUCTION
+      - key: INSURALIFE_ALLOW_DEMO_MODE
+        value: "false"
+      - key: INSURALIFE_PERSIST_BLOBS_IN_DB
+        value: "true"
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: OMP_NUM_THREADS
+        value: "1"
+      - key: TELEPHONY_ZERO_SPEND_FAIL_CLOSED
+        value: "true"
+      - key: TELEPHONY_PROMO_CREDITS_VERIFIED
+        value: "false"
+      - key: TELEPHONY_HARD_SPEND_CAP_INR
+        value: "450.0"
+      - key: TELEPHONY_MIN_BALANCE_INR
+        value: "50.0"
+      - key: INSURALIFE_JWT_SECRET
+        sync: false
+      - key: DATABASE_URL
+        sync: false
+      - key: LIVEKIT_URL
+        sync: false
+      - key: LIVEKIT_API_KEY
+        sync: false
+      - key: LIVEKIT_API_SECRET
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: SPEECH_PROVIDER
+        value: sarvam
+      - key: SPEECH_API_KEY
+        sync: false
+      - key: INSURALIFE_CORS_ORIGINS
+        value: https://insuralife-medisync.vercel.app

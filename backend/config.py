@@ -81,7 +81,9 @@ class Settings:
     telephony_did_expires_at: str = ""
     telephony_rental_guard_hours: int = 48
     telephony_balance_api_url: str = ""
-    telephony_zero_spend_fail_closed: bool = False
+    telephony_zero_spend_fail_closed: bool = True
+    telephony_promo_credits_verified: bool = False
+    persist_doc_blobs_in_db: bool = True
 
 
 def load_settings() -> Settings:
@@ -184,5 +186,7 @@ def load_settings() -> Settings:
         telephony_did_expires_at=os.environ.get("TELEPHONY_DID_EXPIRES_AT", "").strip(),
         telephony_rental_guard_hours=int(os.environ.get("TELEPHONY_RENTAL_GUARD_HOURS", "48")),
         telephony_balance_api_url=os.environ.get("TELEPHONY_BALANCE_API_URL", "").strip(),
-        telephony_zero_spend_fail_closed=os.environ.get("TELEPHONY_ZERO_SPEND_FAIL_CLOSED", "false").strip().lower() in {"1", "true", "yes"},
+        telephony_zero_spend_fail_closed=os.environ.get("TELEPHONY_ZERO_SPEND_FAIL_CLOSED", "true").strip().lower() in {"1", "true", "yes"},
+        telephony_promo_credits_verified=os.environ.get("TELEPHONY_PROMO_CREDITS_VERIFIED", "false").strip().lower() in {"1", "true", "yes"},
+        persist_doc_blobs_in_db=os.environ.get("INSURALIFE_PERSIST_BLOBS_IN_DB", "true").strip().lower() in {"1", "true", "yes"},
     )
