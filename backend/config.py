@@ -72,6 +72,8 @@ class Settings:
     osm_overpass_url: str = "https://overpass-api.de/api/interpreter"
     osm_osrm_url: str = "https://router.project-osrm.org"
     osm_user_agent: str = "InsuraLife-MEDISYNC/1.0 (https://insuralife-medisync.vercel.app)"
+    telephony_free_minutes_cap: int = 500
+    telephony_auto_disable_on_exhaustion: bool = True
 
 
 def load_settings() -> Settings:
@@ -165,4 +167,6 @@ def load_settings() -> Settings:
         osm_overpass_url=os.environ.get("OSM_OVERPASS_URL", "https://overpass-api.de/api/interpreter").strip(),
         osm_osrm_url=os.environ.get("OSM_OSRM_URL", "https://router.project-osrm.org").strip().rstrip("/"),
         osm_user_agent=os.environ.get("OSM_USER_AGENT", "InsuraLife-MEDISYNC/1.0 (https://insuralife-medisync.vercel.app)").strip(),
+        telephony_free_minutes_cap=int(os.environ.get("TELEPHONY_FREE_MINUTES_CAP", "500")),
+        telephony_auto_disable_on_exhaustion=os.environ.get("TELEPHONY_AUTO_DISABLE_ON_EXHAUSTION", "true").strip().lower() in {"1", "true", "yes"},
     )

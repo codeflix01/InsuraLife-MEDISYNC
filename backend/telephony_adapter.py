@@ -1,4 +1,4 @@
-"""Provider-Independent Telephony & SIP Adapter for InsuraCall AI (Vobiz, Plivo, Twilio, Exotel, LiveKit SIP).
+"""Provider-Independent Telephony & SIP Adapter for InsuraCall AI (DotVoice, Plivo, Twilio, Exotel, LiveKit SIP).
 
 Keeps internet WebRTC voice (LiveKit + Sarvam) decoupled from Indian PSTN telecom carrier
 activation while supporting compliant webhook verification, payload normalization, bi-directional
@@ -17,14 +17,14 @@ from xml.sax.saxutils import escape as xml_escape
 from config import Settings
 
 
-SUPPORTED_TELEPHONY_PROVIDERS = ("livekit_phone", "livekit_sip", "plivo", "twilio", "vobiz", "exotel")
+SUPPORTED_TELEPHONY_PROVIDERS = ("dotvoice", "livekit_phone", "livekit_sip", "plivo", "twilio", "exotel")
 
 
 def normalize_inbound_telephony_payload(
     raw_body: bytes,
     provider: str = "exotel",
 ) -> dict[str, str]:
-    """Parse JSON or form-encoded inbound call webhooks from Exotel, Plivo, Twilio, Vobiz, or LiveKit SIP."""
+    """Parse JSON or form-encoded inbound call webhooks from DotVoice, Plivo, Twilio, Exotel, or LiveKit SIP."""
     payload: dict[str, Any] = {}
     text = raw_body.decode("utf-8", errors="ignore").strip()
     if text:
@@ -187,7 +187,7 @@ def build_livekit_sip_bridge_spec(settings: Settings) -> dict[str, Any]:
     return {
         "livekit_sip_configured": bool(sip_domain and has_num),
         "livekit_sip_origination_uri": f"{sip_domain}:5060;transport=tcp" if sip_domain else "",
-        "recommended_trunk_provider": "LiveKit Cloud Phone Numbers (Build Tier)",
+        "recommended_trunk_provider": "DotVoice India (₹500 Free Developer Credits -> LiveKit SIP)",
         "dispatch_rule": {
             "name": "medisync-inbound-sip",
             "room_prefix": "call-medisync-",
@@ -202,19 +202,19 @@ def build_livekit_sip_bridge_spec(settings: Settings) -> dict[str, Any]:
             else ""
         ),
         "setup_steps": [
-            "1. Open Telephony -> Phone Numbers inside existing LiveKit Cloud project `insuralife-medisync` and confirm/rent the US local number if approved.",
-            "2. Inbound SIP Dispatch Rule (`medisync-inbound-sip` -> room_prefix `call-medisync-`) automatically dispatches calls to `medisync-sip-agent` (Gemini + Sarvam + RAG + 8 specialist agents).",
-            "3. Set TELEPHONY_PROVIDER=livekit_phone and INSURACALL_PHONE_NUMBER=+1XXXXXXXXXX in Railway to enable the native phone dialer.",
+            "1. Register at https://www.dotvoice.in/login/ (Sign Up — ₹500 free credits advertised, no card required).",
+            f"2. Configure DotVoice Inbound SIP forwarding to `{sip_domain or '<project>.sip.livekit.cloud'}:5060;transport=tcp` (auto-routes to `medisync-sip-agent`).",
+            "3. Set TELEPHONY_PROVIDER=dotvoice, INSURACALL_PHONE_NUMBER=+91..., and TELEPHONY_AUTO_DISABLE_ON_EXHAUSTION=true in Railway.",
         ],
     }
 
 
 def evaluate_indian_pstn_providers(settings: Settings) -> dict[str, Any]:
-    """Honest, current evaluation of LiveKit Phone Numbers + optional carrier SIP adapters for InsuraCall."""
+    """Honest, current evaluation of zero-cost India +91 SIP options & LiveKit WebRTC."""
     active_provider = (settings.telephony_provider or "").strip().lower()
-    has_livekit = bool(settings.livekit_url and settings.livekit_api_key and settings.livekit_api_secret)
-    has_livekit_phone = active_provider in {"livekit_phone", "livekit_sip"} and bool(settings.insuracall_phone_number) and has_livekit
-    has_tel = has_livekit_phone or bool(
+    has_lk = bool(settings.livekit_url and settings.livekit_api_key and settings.livekit_api_secret)
+    has_lk_sip_num = active_provider in {"dotvoice", "livekit_phone", "livekit_sip"} and bool(settings.insuracall_phone_number) and has_lk
+    has_tel = has_lk_sip_num or bool(
         active_provider
         and settings.insuracall_phone_number
         and settings.telephony_api_secret
@@ -224,67 +224,57 @@ def evaluate_indian_pstn_providers(settings: Settings) -> dict[str, Any]:
         "active_provider": active_provider or "NONE",
         "pstn_configured": has_tel,
         "internet_webrtc_decoupled": True,
-        "recommended_pstn_alternative": "LiveKit Cloud Phone Numbers (Build Tier — requires number confirmation)",
+        "recommended_pstn_alternative": "DotVoice India (₹500 free credits -> LiveKit SIP) — awaiting signup/KYC check",
         "livekit_sip_bridge": build_livekit_sip_bridge_spec(settings),
         "evaluation": [
             {
-                "provider": "LiveKit Cloud Phone Numbers (Build Tier US Local + Agent Dispatch)",
+                "provider": "DotVoice India (₹500 Free Developer Credits + +91 SIP)",
                 "rank": 1,
-                "role": "Direct LiveKit Cloud inbound US local PSTN number with native AgentServer & SIP Dispatch Rule",
-                "indian_did_status": "CONFIGURED_US_NUMBER_ACTIVE" if has_livekit_phone else "REQUIRES_USER_NUMBER_CONFIRMATION",
+                "role": "India pay-as-you-go Voice/SIP platform (`₹0/mo`, ₹500 free signup credits advertised, no card required)",
+                "indian_did_status": "CONFIGURED_INR_FREE_TRIAL" if active_provider == "dotvoice" and has_tel else "AWAITING_USER_SIGNUP_OTP_AND_KYC_CHECK",
                 "supports_bidirectional_ws": True,
                 "supports_sip_trunk_to_livekit": True,
                 "pros": [
-                    "No third-party Exotel/Vobiz/Plivo wallet setup required; connects straight to existing `insuralife-medisync` LiveKit project",
-                    "Build tier docs advertise 1 US local number + 50 inbound mins/month hard cap; Rent modal displays $1.00/mo + $0.01/min notice before confirmation",
+                    "₹500 free credits on signup (₹0/mo plan, no credit card upfront, opt-in spending cap/alerts)",
+                    "Listed rates: ₹150/mo Indian fixed DID (free setup), ₹0.45/min local inbound, ₹0.28/min SIP calls",
                 ],
                 "blockers": (
                     []
-                    if has_livekit_phone
+                    if active_provider == "dotvoice" and has_tel
                     else [
-                        "US number rental requires explicit user confirmation of LiveKit's $1.00/mo + $0.01/min confirmation dialog.",
-                        "US (+1) numbers incur international/ISD call charges for Indian callers dialing from an ordinary mobile phone.",
+                        "Requires user Sign Up (+91 OTP + Cloudflare Turnstile) at https://www.dotvoice.in/login/.",
+                        "Public docs return 404; post-signup TRAI KYC rules and SIP origination settings must be verified inside dashboard.",
                     ]
                 ),
             },
             {
-                "provider": "Plivo (Zentrunk SIP + Voice <Stream> XML — Optional Future India +91)",
+                "provider": "Plivo (Zentrunk SIP — Preserved Optional Adapter)",
                 "rank": 2,
                 "role": "Preserved adapter (`POST /api/insuracall/plivo/inbound`); paid India DID intentionally not pursued",
                 "indian_did_status": "OPTIONAL_NOT_PURSUED_PAID",
                 "supports_bidirectional_ws": True,
                 "supports_sip_trunk_to_livekit": True,
-                "pros": [
-                    "Adapter code preserved for future Indian local (+91) DID integration if funded later",
-                ],
-                "blockers": [
-                    "Requires paid Indian business KYC & credit top-up (intentionally skipped per zero-paid-activation policy).",
-                ],
+                "pros": ["Adapter preserved for future enterprise +91 DID if funded."],
+                "blockers": ["Requires Company COI + GST KYC & paid DID rental (₹200/mo + ₹0.38/min)."],
             },
             {
-                "provider": "Twilio / Vobiz / Exotel (Preserved Adapters — Not Activated)",
+                "provider": "Twilio / Exotel (Preserved Adapters — Not Activated)",
                 "rank": 3,
-                "role": "Preserved webhook adapters (`POST /api/insuracall/twilio/inbound`, `/sip/inbound`, `/webhook/inbound`)",
+                "role": "Preserved webhook adapters (`POST /api/insuracall/twilio/inbound`, `/webhook/inbound`)",
                 "indian_did_status": "NOT_ACTIVATED_REQUIRES_PAID_KYC",
                 "supports_bidirectional_ws": True,
                 "supports_sip_trunk_to_livekit": True,
-                "pros": [
-                    "Webhook & XML/SIP adapters remain intact without extra maintenance cost",
-                ],
-                "blockers": [
-                    "Paid wallet/KYC providers intentionally bypassed in favor of existing LiveKit Cloud project.",
-                ],
+                "pros": ["Webhook & TwiML/AgentStream adapters intact."],
+                "blockers": ["Requires paid plan/business KYC (excluded by zero-expenditure policy)."],
             },
             {
                 "provider": "LiveKit WebRTC (Active Internet Voice Calling)",
                 "rank": 0,
-                "role": "Operational zero-carrier-charge two-way voice AI in browser/mobile",
+                "role": "Operational ₹0 two-way voice AI across mobile & desktop browsers",
                 "indian_did_status": "ACTIVE_NO_DID_REQUIRED",
                 "supports_bidirectional_ws": True,
                 "supports_sip_trunk_to_livekit": True,
-                "pros": [
-                    "Currently LIVE on Free Build tier ($0/mo, zero international telecom fees for Indian callers)",
-                ],
+                "pros": ["Currently LIVE on Free Build tier ($0/mo, Gemini + Sarvam + 8 MEDISYNC agents)."],
                 "blockers": [],
             },
         ],

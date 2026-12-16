@@ -41,6 +41,7 @@ from insuracall import (
     check_and_record_webhook_nonce,
     clear_temp_call_context,
     create_ws_audio_token,
+    enforce_pstn_free_credit_guard,
     get_insuracall_provider_status,
     hash_phone,
     issue_phone_otp,
@@ -109,7 +110,7 @@ def build_insuracall_router(database, orchestrator, settings, user_from_token, b
 
     @router.get("/api/insuracall/status")
     def insuracall_status():
-        return get_insuracall_provider_status(settings)
+        return get_insuracall_provider_status(settings, database=database)
 
     @router.post("/api/insuracall/tts")
     async def insuracall_web_tts(body: VoiceTtsBody, user: dict = Depends(user_from_token)):
@@ -397,11 +398,14 @@ def build_insuracall_router(database, orchestrator, settings, user_from_token, b
         request: Request,
         x_sip_signature: str = Header(default="", alias="X-SIP-Signature"),
     ):
-        """Vobiz / LiveKit SIP Inbound call-event webhook with fail-closed HMAC check in PRODUCTION."""
+        """DotVoice / LiveKit SIP Inbound call-event webhook with fail-closed HMAC check in PRODUCTION & free-credit guard."""
         raw = await request.body()
         if not verify_telephony_webhook_signature(raw, x_sip_signature, settings.telephony_api_secret, mode=settings.mode):
             raise HTTPException(401, "Unauthorized or missing SIP webhook signature")
-        norm = normalize_inbound_telephony_payload(raw, provider="vobiz")
+        guard = enforce_pstn_free_credit_guard(database, settings)
+        if guard["free_credits_exhausted"]:
+            raise HTTPException(503, "Free PSTN credits exhausted; paid telephone calls auto-disabled to avoid charges.")
+        norm = normalize_inbound_telephony_payload(raw, provider="dotvoice")
         sid = str(uuid.uuid4())
         ts = now_iso()
         exp_ts = (datetime.now(timezone.utc) + timedelta(minutes=30)).isoformat()

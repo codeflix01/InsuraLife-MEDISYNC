@@ -443,23 +443,56 @@ async def probe_provider_reachability(settings: Settings) -> dict[str, Any]:
     return out
 
 
-def get_insuracall_provider_status(settings: Settings) -> dict[str, Any]:
+def enforce_pstn_free_credit_guard(database: Database | None, settings: Settings) -> dict[str, Any]:
+    """Auto-disable PSTN dialing cleanly once configured free-credit minute allowance is exhausted."""
+    cap_min = max(0, int(getattr(settings, "telephony_free_minutes_cap", 500) or 0))
+    auto_disable = bool(getattr(settings, "telephony_auto_disable_on_exhaustion", True))
+    used_sec = 0
+    if database is not None:
+        try:
+            with database.connect() as con:
+                row = con.execute(
+                    """
+                    SELECT COALESCE(SUM(duration_sec), 0) AS s
+                    FROM insuracall_sessions
+                    WHERE provider_name NOT IN ('LIVEKIT_WEBRTC', 'LOCAL_AUDIO_PIPELINE_TEST', 'UNCONFIGURED')
+                    """
+                ).fetchone()
+                used_sec = int(row["s"] or 0) if row else 0
+        except Exception:
+            used_sec = 0
+    used_min = round(used_sec / 60.0, 2)
+    exhausted = bool(auto_disable and cap_min > 0 and used_min >= cap_min)
+    return {
+        "free_credit_auto_disable": auto_disable,
+        "free_minutes_cap": cap_min,
+        "pstn_minutes_used": used_min,
+        "free_credits_exhausted": exhausted,
+        "disabled_reason": "FREE_CREDITS_EXHAUSTED_AUTO_DISABLED" if exhausted else "",
+    }
+
+
+def get_insuracall_provider_status(settings: Settings, database: Database | None = None) -> dict[str, Any]:
     """Return strictly honest LiveKit WebRTC, speech, & telephony status — never marks LIVE from credentials alone."""
     from telephony_adapter import evaluate_indian_pstn_providers
 
     has_livekit = bool(settings.livekit_url and settings.livekit_api_key and settings.livekit_api_secret)
     provider_clean = (settings.telephony_provider or "").strip().lower()
     phone_clean = (settings.insuracall_phone_number or "").strip()
-    is_livekit_phone = provider_clean in {"livekit_phone", "livekit_sip"} and bool(phone_clean) and has_livekit
-    has_tel = is_livekit_phone or bool(
+    is_livekit_sip_prov = provider_clean in {"dotvoice", "livekit_phone", "livekit_sip"} and bool(phone_clean) and has_livekit
+    raw_has_tel = is_livekit_sip_prov or bool(
         settings.telephony_provider and phone_clean and (settings.telephony_api_key or settings.telephony_account_id) and settings.telephony_api_secret
     )
+    credit_guard = enforce_pstn_free_credit_guard(database, settings)
+    has_tel = bool(raw_has_tel and not credit_guard["free_credits_exhausted"])
     has_speech = bool(settings.speech_provider and settings.speech_api_key)
     has_wss = bool(settings.public_audio_websocket_url and settings.public_audio_websocket_url.startswith("wss://"))
     has_webhook = bool(settings.public_webhook_url and settings.public_webhook_url.startswith("https://"))
 
-    if is_livekit_phone and has_speech:
-        svc_status = "LIVEKIT_PHONE_NUMBER_READY_REQUIRES_INBOUND_TEST"
+    if credit_guard["free_credits_exhausted"]:
+        svc_status = "PSTN_AUTO_DISABLED_FREE_CREDITS_EXHAUSTED"
+    elif has_tel and provider_clean in {"dotvoice", "livekit_phone", "livekit_sip"} and has_speech:
+        svc_status = "INDIAN_SIP_READY_REQUIRES_INBOUND_TEST"
     elif has_tel and has_speech and has_wss and has_webhook:
         svc_status = "CONFIGURED_REQUIRES_PSTN_VERIFICATION"
     elif has_livekit and has_speech:
@@ -476,7 +509,7 @@ def get_insuracall_provider_status(settings: Settings) -> dict[str, Any]:
         })
 
     pstn_eval = evaluate_indian_pstn_providers(settings)
-    is_us_intl = bool(phone_clean.startswith("+1")) or (not has_tel)
+    is_us_intl = bool(has_tel and phone_clean.startswith("+1"))
     intl_disclosure = (
         "Important for callers in India: Dialing a US (+1) telephone number incurs standard carrier international/ISD calling charges. "
         "Use free internet Call AI (Voice Call) inside this app whenever online to avoid ISD charges."
@@ -497,11 +530,12 @@ def get_insuracall_provider_status(settings: Settings) -> dict[str, Any]:
         "websocket_configured": has_wss,
         "service_status": svc_status,
         "pstn_network_verified": False,
-        "telephony_provider": settings.telephony_provider or "NOT_CONFIGURED (LiveKit Phone Numbers SIP ready)",
+        "telephony_provider": settings.telephony_provider or "NOT_CONFIGURED (DotVoice ₹500 free-credit evaluation pending)",
         "speech_provider": settings.speech_provider or "NOT_CONFIGURED (Sarvam AI supported)",
         "configured_phone_number": phone_clean if has_tel else "",
-        "is_us_international_number": bool(has_tel and phone_clean.startswith("+1")),
+        "is_us_international_number": is_us_intl,
         "international_calling_disclosure": intl_disclosure,
+        "free_credit_guard": credit_guard,
         "public_webhook_url": settings.public_webhook_url or "",
         "public_audio_websocket_url": settings.public_audio_websocket_url or "",
         "call_recording_enabled": settings.call_recording_enabled,
@@ -511,19 +545,19 @@ def get_insuracall_provider_status(settings: Settings) -> dict[str, Any]:
         "pstn_providers_evaluation": pstn_eval["evaluation"],
         "setup_requirements": [
             "Internet WebRTC calling: Active via LiveKit Cloud (`insuralife-medisync`).",
-            "US Phone Helpline (LiveKit Phone Numbers): Confirm US local number rental in LiveKit Cloud Telephony and set TELEPHONY_PROVIDER=livekit_phone + INSURACALL_PHONE_NUMBER.",
-            "Speech engine: Sarvam AI Saarika STT + Bulbul TTS configured.",
+            "Indian +91 SIP Helpline: Register at DotVoice (`https://www.dotvoice.in/login/`), verify free ₹500 credits + KYC, and point inbound SIP URI to LiveKit.",
+            "Auto-disable protection enabled (`TELEPHONY_AUTO_DISABLE_ON_EXHAUSTION=true`) so calls stop before paid overages.",
         ],
         "honest_disclosure": (
-            "LiveKit US telephone number is configured and routed to medisync-sip-agent; complete an inbound test call and note ISD charges apply for Indian callers dialing +1."
-            if is_livekit_phone
+            "Free PSTN credit limit reached; paid telephone calling auto-disabled cleanly while free LiveKit internet calling remains active."
+            if credit_guard["free_credits_exhausted"]
             else (
-                "Telephony & speech credentials are present; execute a live PSTN carrier verification call before advertising LIVE status."
-                if svc_status == "CONFIGURED_REQUIRES_PSTN_VERIFICATION"
+                "Indian telephone helpline is routed to medisync-sip-agent; verify live inbound call and automatic credit cap."
+                if has_tel
                 else (
-                    "LiveKit WebRTC internet voice calling & SIP dispatch worker are ready; US phone number confirmation in LiveKit Cloud awaits user approval."
+                    "LiveKit WebRTC internet voice calling & SIP dispatch worker are ready; zero-cost +91 DID provisioning awaits user DotVoice registration."
                     if has_livekit
-                    else "Real PSTN calling awaits LiveKit Phone Number or SIP setup; LiveKit WebRTC internet calling awaits LiveKit Cloud credentials."
+                    else "Real PSTN calling awaits zero-cost +91 DID activation; LiveKit WebRTC internet calling awaits LiveKit Cloud credentials."
                 )
             )
         ),

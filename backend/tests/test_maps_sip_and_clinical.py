@@ -110,13 +110,54 @@ def test_vobiz_twilio_and_livekit_sip_adapters():
     twiml = build_twilio_stream_twiml("wss://medisync.example/api/insuracall/ws/s1?ws_token=tok&a=1")
     assert "<Connect>" in twiml and "&amp;a=1" in twiml
 
-    norm = normalize_inbound_telephony_payload(b'{"CallSid":"VOB-1","Caller":"+919800000022"}', provider="vobiz")
-    assert norm["provider"] == "vobiz" and norm["call_sid"] == "VOB-1"
+    norm = normalize_inbound_telephony_payload(b'{"CallSid":"DOT-1","Caller":"+919800000022"}', provider="dotvoice")
+    assert norm["provider"] == "dotvoice" and norm["call_sid"] == "DOT-1"
 
     ev = evaluate_indian_pstn_providers(s)
     names = [p["provider"] for p in ev["evaluation"]]
-    assert any("Vobiz" in n for n in names)
+    assert any("DotVoice" in n for n in names)
+    assert all("Vobiz" not in n for n in names)
     assert any("Twilio" in n for n in names)
+
+
+def test_telephony_auto_disables_when_free_credits_exhausted(tmp_path):
+    from config import load_settings
+    from db import Database, now_iso
+    from insuracall import get_insuracall_provider_status
+
+    s = replace(
+        load_settings(),
+        database_url="",
+        state_dir=tmp_path,
+        db_path=tmp_path / "credit_cap.db",
+        files_dir=tmp_path / "files",
+        livekit_url="wss://medisync-test.livekit.cloud",
+        livekit_api_key="APIkeyTest",
+        livekit_api_secret="SecretTestMustStayServerSide1234567890",
+        telephony_provider="dotvoice",
+        insuracall_phone_number="+918000000001",
+        telephony_free_minutes_cap=10,
+        telephony_auto_disable_on_exhaustion=True,
+    )
+    db = Database(s)
+    st_before = get_insuracall_provider_status(s, database=db)
+    assert st_before["telephony_configured"] is True
+
+    with db.connect() as con:
+        con.execute(
+            """
+            INSERT INTO insuracall_sessions(
+                id, provider_call_sid, provider_name, caller_phone_hash, is_guest, auth_verified,
+                language, status, started_at, duration_sec, consent_transcript, consent_recording, is_local_pipeline_test
+            ) VALUES ('s-cap','DOT-1','DOTVOICE','',1,0,'hi','ENDED',?,660,0,0,0)
+            """,
+            (now_iso(),),
+        )
+    st_after = get_insuracall_provider_status(s, database=db)
+    assert st_after["telephony_configured"] is False
+    assert st_after["configured_phone_number"] == ""
+    assert st_after["service_status"] == "PSTN_AUTO_DISABLED_FREE_CREDITS_EXHAUSTED"
+    assert st_after["livekit_enabled"] is True
 
 
 def test_clinical_heldout_12_category_safety_eval_and_package():
