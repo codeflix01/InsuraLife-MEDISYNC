@@ -115,7 +115,14 @@ def test_vobiz_twilio_and_livekit_sip_adapters():
 
     ev = evaluate_indian_pstn_providers(s)
     names = [p["provider"] for p in ev["evaluation"]]
+    by_name = {p["provider"]: p for p in ev["evaluation"]}
+    assert any("CallerDesk" in n for n in names)
+    assert any("C-DOT" in n for n in names)
     assert any("DotVoice" in n for n in names)
+    dv = next(p for n, p in by_name.items() if "DotVoice" in n)
+    assert dv["indian_did_status"] == "ABANDONED_NOT_FREE_AND_NO_SIP_URI"
+    assert dv["supports_sip_trunk_to_livekit"] is False
+    assert dv["rank"] > 10
     assert all("Vobiz" not in n for n in names)
     assert any("Twilio" in n for n in names)
 

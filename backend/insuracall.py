@@ -633,7 +633,7 @@ def get_insuracall_provider_status(settings: Settings, database: Database | None
         "websocket_configured": has_wss,
         "service_status": svc_status,
         "pstn_network_verified": False,
-        "telephony_provider": settings.telephony_provider or "NOT_CONFIGURED (DotVoice ₹500 free-credit evaluation pending)",
+        "telephony_provider": settings.telephony_provider or "NOT_CONFIGURED (DotVoice abandoned; awaiting CallerDesk Startup India / C-DOT Sandbox grant)",
         "speech_provider": settings.speech_provider or "NOT_CONFIGURED (Sarvam AI supported)",
         "configured_phone_number": phone_clean if has_tel else "",
         "is_us_international_number": is_us_intl,
@@ -648,17 +648,17 @@ def get_insuracall_provider_status(settings: Settings, database: Database | None
         "pstn_providers_evaluation": pstn_eval["evaluation"],
         "setup_requirements": [
             "Internet WebRTC calling: Active via LiveKit Cloud (`insuralife-medisync`).",
-            "Indian +91 SIP Helpline: Register at DotVoice (`https://www.dotvoice.in/login/`), verify free ₹500 credits + KYC, and point inbound SIP URI to LiveKit.",
-            "Auto-disable protection enabled (`TELEPHONY_AUTO_DISABLE_ON_EXHAUSTION=true`) so calls stop before paid overages.",
+            "Indian +91 SIP Helpline: DotVoice abandoned after audit (₹20 balance vs ₹500, no free DID, business KYC + proprietary WS only). Eligible paths: CallerDesk Startup India (₹6k–₹10k grant + 1 DID) or C-DOT Samarth / DoT Regulatory Sandbox.",
+            "Fail-closed protection active (`TELEPHONY_ZERO_SPEND_FAIL_CLOSED=true`) so PSTN remains disabled until verified zero-cash eligibility.",
         ],
         "honest_disclosure": (
-            "Free PSTN credit limit reached; paid telephone calling auto-disabled cleanly while free LiveKit internet calling remains active."
+            "Free PSTN credit limit reached or unverified; paid telephone calling stays fail-closed while free LiveKit internet calling remains active."
             if credit_guard["free_credits_exhausted"]
             else (
                 "Indian telephone helpline is routed to medisync-sip-agent; verify live inbound call and automatic credit cap."
                 if has_tel
                 else (
-                    "LiveKit WebRTC internet voice calling & SIP dispatch worker are ready; zero-cost +91 DID provisioning awaits user DotVoice registration."
+                    "LiveKit WebRTC internet voice calling & SIP dispatch worker are ready; zero-cost +91 DID provisioning awaits CallerDesk Startup India / C-DOT grant or incubator sponsorship."
                     if has_livekit
                     else "Real PSTN calling awaits zero-cost +91 DID activation; LiveKit WebRTC internet calling awaits LiveKit Cloud credentials."
                 )

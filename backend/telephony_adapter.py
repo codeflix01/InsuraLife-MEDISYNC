@@ -187,7 +187,7 @@ def build_livekit_sip_bridge_spec(settings: Settings) -> dict[str, Any]:
     return {
         "livekit_sip_configured": bool(sip_domain and has_num),
         "livekit_sip_origination_uri": f"{sip_domain}:5060;transport=tcp" if sip_domain else "",
-        "recommended_trunk_provider": "DotVoice India (₹500 Free Developer Credits -> LiveKit SIP)",
+        "recommended_trunk_provider": "LiveKit WebRTC (Active ₹0); PSTN +91 SIP awaits CallerDesk Startup India / C-DOT / Academic grant",
         "dispatch_rule": {
             "name": "medisync-inbound-sip",
             "room_prefix": "call-medisync-",
@@ -202,9 +202,9 @@ def build_livekit_sip_bridge_spec(settings: Settings) -> dict[str, Any]:
             else ""
         ),
         "setup_steps": [
-            "1. Register at https://www.dotvoice.in/login/ (Sign Up — ₹500 free credits advertised, no card required).",
-            f"2. Configure DotVoice Inbound SIP forwarding to `{sip_domain or '<project>.sip.livekit.cloud'}:5060;transport=tcp` (auto-routes to `medisync-sip-agent`).",
-            "3. Set TELEPHONY_PROVIDER=dotvoice, INSURACALL_PHONE_NUMBER=+91..., and TELEPHONY_AUTO_DISABLE_ON_EXHAUSTION=true in Railway.",
+            "1. Apply via CallerDesk Startup India / DPIIT Perks (₹6,000–₹10,000 credits + 1 free +91 DID) OR C-DOT Samarth / DoT Regulatory Sandbox / Campus 5G Use Case Lab.",
+            f"2. Configure approved +91 SIP trunk origination to `{sip_domain or '<project>.sip.livekit.cloud'}:5060;transport=tcp` (auto-routes to `medisync-sip-agent`).",
+            "3. Set TELEPHONY_ZERO_SPEND_FAIL_CLOSED=true, TELEPHONY_PROMO_CREDITS_VERIFIED=true, TELEPHONY_BALANCE_API_URL, and TELEPHONY_DID_EXPIRES_AT before enabling PSTN.",
         ],
     }
 
@@ -224,42 +224,47 @@ def evaluate_indian_pstn_providers(settings: Settings) -> dict[str, Any]:
         "active_provider": active_provider or "NONE",
         "pstn_configured": has_tel,
         "internet_webrtc_decoupled": True,
-        "recommended_pstn_alternative": "DotVoice India (₹500 free credits -> LiveKit SIP) — awaiting signup/KYC check",
+        "recommended_pstn_alternative": "CallerDesk Startup India / C-DOT Samarth / DoT Regulatory Sandbox (DotVoice rejected after ₹20 + no-SIP inspection)",
         "livekit_sip_bridge": build_livekit_sip_bridge_spec(settings),
         "evaluation": [
             {
-                "provider": "DotVoice India (₹500 Free Developer Credits + +91 SIP)",
-                "rank": 1,
-                "role": "India pay-as-you-go Voice/SIP platform (`₹0/mo`, ₹500 free signup credits advertised, no card required)",
-                "indian_did_status": "CONFIGURED_INR_FREE_TRIAL" if active_provider == "dotvoice" and has_tel else "AWAITING_USER_SIGNUP_OTP_AND_KYC_CHECK",
+                "provider": "LiveKit WebRTC (Active Internet Voice Calling)",
+                "rank": 0,
+                "role": "Operational ₹0 two-way voice AI across mobile & desktop browsers",
+                "indian_did_status": "ACTIVE_NO_DID_REQUIRED",
                 "supports_bidirectional_ws": True,
                 "supports_sip_trunk_to_livekit": True,
-                "pros": [
-                    "₹500 free credits on signup (₹0/mo plan, no credit card upfront, opt-in spending cap/alerts)",
-                    "Listed rates: ₹150/mo Indian fixed DID (free setup), ₹0.45/min local inbound, ₹0.28/min SIP calls",
-                ],
-                "blockers": (
-                    []
-                    if active_provider == "dotvoice" and has_tel
-                    else [
-                        "Requires user Sign Up (+91 OTP + Cloudflare Turnstile) at https://www.dotvoice.in/login/.",
-                        "Public docs return 404; post-signup TRAI KYC rules and SIP origination settings must be verified inside dashboard.",
-                    ]
-                ),
+                "pros": ["Currently LIVE on Free Build tier ($0/mo, Gemini + Sarvam + 8 MEDISYNC agents)."],
+                "blockers": [],
             },
             {
-                "provider": "CallerDesk / Startup India & C-DOT Telecom Sandbox (Govt-Supported Alternatives)",
-                "rank": 2,
-                "role": "Govt-supported Indian startup perks (CallerDesk Startup India IVR/DID grants ₹6k–₹16k) & C-DOT / DoT Regulatory Sandbox",
-                "indian_did_status": "REQUIRES_DPIIT_INCUBATOR_OR_ACADEMIC_APPROVAL",
+                "provider": "CallerDesk — Startup India / DPIIT Perks",
+                "rank": 1,
+                "role": "Govt-backed startup grant: ₹6,000 credits (6 mo) + 1 free +91 DID for Startup India Hub, or ₹10,000 credits (8 mo) + 1 free +91 DID for DPIIT Tax-Exempt startups",
+                "indian_did_status": "ELIGIBLE_WITH_DPIIT_AND_BUSINESS_KYC",
                 "supports_bidirectional_ws": True,
                 "supports_sip_trunk_to_livekit": True,
                 "pros": [
-                    "CallerDesk Startup India grants bundle virtual DIDs & free minutes for recognized startups/incubators",
-                    "C-DOT / DoT Telecommunications Regulatory Sandbox & TTDF support institutional/academic telecom R&D testbeds",
+                    "Includes 1 complimentary Indian deskphone/virtual DID + ₹6,000–₹10,000 usage credits.",
+                    "Redeemable via Startup India Hub Perks portal with DPIIT recognition certificate.",
                 ],
                 "blockers": [
-                    "Requires DPIIT startup registration, campus TBI incubator backing, or formal C-DOT/DoT research approval plus TRAI KYC.",
+                    "Requires Startup India Hub / DPIIT startup recognition + TRAI business KYC.",
+                ],
+            },
+            {
+                "provider": "C-DOT Samarth Incubation & DoT Telecommunications Regulatory Sandbox",
+                "rank": 2,
+                "role": "Govt R&D incubation (up to ₹5L grant, C-DOT testbeds) & DoT Regulatory Sandbox for student teams / academic labs / DPIIT startups",
+                "indian_did_status": "REQUIRES_COHORT_OR_INSTITUTIONAL_APPROVAL",
+                "supports_bidirectional_ws": True,
+                "supports_sip_trunk_to_livekit": True,
+                "pros": [
+                    "Open to individual innovators/student teams from recognized academic institutions (TRL <= 3) and DPIIT startups.",
+                    "DoT Regulatory Sandbox + campus DoT 5G Use Case Labs provide sanctioned lab/testbed paths.",
+                ],
+                "blockers": [
+                    "Cohort/proposal approval timeline (not instant self-serve hackathon provisioning); live +91 numbering still requires licensed telecom partner/sandbox sign-off.",
                 ],
             },
             {
@@ -283,14 +288,18 @@ def evaluate_indian_pstn_providers(settings: Settings) -> dict[str, Any]:
                 "blockers": ["Requires paid plan/business KYC (excluded by zero-expenditure policy)."],
             },
             {
-                "provider": "LiveKit WebRTC (Active Internet Voice Calling)",
-                "rank": 0,
-                "role": "Operational ₹0 two-way voice AI across mobile & desktop browsers",
-                "indian_did_status": "ACTIVE_NO_DID_REQUIRED",
+                "provider": "DotVoice India (ABANDONED After Portal Verification)",
+                "rank": 99,
+                "role": "Evaluated & rejected after authenticated portal audit (Vendor Code V3955FBA): ₹20 granted instead of ₹500, zero free DIDs, business-only KYC, and no SIP URI forwarding",
+                "indian_did_status": "ABANDONED_NOT_FREE_AND_NO_SIP_URI",
                 "supports_bidirectional_ws": True,
-                "supports_sip_trunk_to_livekit": True,
-                "pros": ["Currently LIVE on Free Build tier ($0/mo, Gemini + Sarvam + 8 MEDISYNC agents)."],
-                "blockers": [],
+                "supports_sip_trunk_to_livekit": False,
+                "pros": [],
+                "blockers": [
+                    "Portal credits only Rs.20.00 (no ₹500 credit path); Free/Standard DID inventory is 0 and cheapest +91 DID is Rs.199/mo (requires paid recharge).",
+                    "Business-only KYC (PAN + GSTIN + DigiLocker Aadhaar required; personal/student accounts rejected).",
+                    "Inbound trunks lack external SIP URI forwarding to *.sip.livekit.cloud (proprietary WebSocket wss://voice.mindserv.co/vendor/stream only).",
+                ],
             },
         ],
     }
