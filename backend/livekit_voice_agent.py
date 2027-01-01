@@ -563,6 +563,7 @@ def create_livekit_agents_worker_entrypoint(
         ws_url=settings.livekit_url or None,
         api_key=settings.livekit_api_key or None,
         api_secret=settings.livekit_api_secret or None,
+        host="127.0.0.1",
         port=0,
         prometheus_port=None,
         job_executor_type=JobExecutorType.THREAD,
