@@ -12,7 +12,7 @@ import re
 from typing import Any
 
 
-def translate_sqlite_sql_to_postgres(sql: str) -> str:
+def translate_sqlite_sql_to_postgres(sql: str, *, escape_percent_literals: bool = False) -> str:
     """Translate parameterized SQLite DDL/DML syntax to valid PostgreSQL syntax safely."""
     out = sql.strip()
     if not out:
@@ -27,10 +27,14 @@ def translate_sqlite_sql_to_postgres(sql: str) -> str:
         if "ON CONFLICT" not in out.upper():
             out = out.rstrip(";") + " ON CONFLICT DO NOTHING"
 
-    # Replace `?` placeholders outside single-quoted string literals with `%s`
+    # Replace `?` placeholders outside single-quoted string literals with `%s`,
+    # and escape literal `%` inside single-quoted string literals (e.g. LIKE '%FOO%') for psycopg3.
     parts = re.split(r"('(?:''|[^'])*')", out)
-    for i in range(0, len(parts), 2):
-        parts[i] = parts[i].replace("?", "%s")
+    for i in range(len(parts)):
+        if i % 2 == 0:
+            parts[i] = parts[i].replace("?", "%s")
+        elif escape_percent_literals:
+            parts[i] = parts[i].replace("%", "%%")
     return "".join(parts)
 
 
@@ -85,11 +89,12 @@ class _PostgresConnCompat:
         if re.match(r"^PRAGMA\b", s_strip, flags=re.I):
             return _PostgresCursorCompat(self._con.execute("SELECT 1"))
 
-        pg_sql = translate_sqlite_sql_to_postgres(s_strip)
+        has_params = bool(params)
+        pg_sql = translate_sqlite_sql_to_postgres(s_strip, escape_percent_literals=has_params)
         is_insert_users = bool(re.match(r"^INSERT\s+INTO\s+users\b", pg_sql, flags=re.I)) and "RETURNING" not in pg_sql.upper()
         if is_insert_users:
             pg_sql = pg_sql.rstrip(";") + " RETURNING id"
-        cur = self._con.execute(pg_sql, params or ())
+        cur = self._con.execute(pg_sql, params) if has_params else self._con.execute(pg_sql)
         wrapped = _PostgresCursorCompat(cur)
         if is_insert_users:
             row = cur.fetchone()

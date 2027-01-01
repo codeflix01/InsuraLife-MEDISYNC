@@ -129,6 +129,37 @@ def test_degraded_ai_disclosure_and_postgres_adapter_translation(monkeypatch):
     assert "users(id BIGSERIAL PRIMARY KEY" in crt_users
     assert "profiles(user_id INTEGER PRIMARY KEY)" in crt_users
 
+    from postgres_adapter import _PostgresConnCompat
+
     row = _HybridRow({"cnt": 7, "name": "ok"})
     assert row[0] == 7
     assert row["cnt"] == 7
+
+    # Escapes literal '%' inside LIKE strings when parameterized queries run under psycopg3
+    seen_calls = []
+
+    class _FakePgCur:
+        rowcount = 0
+
+        def fetchone(self):
+            return None
+
+        def fetchall(self):
+            return []
+
+    class _FakePgCon:
+        def execute(self, sql, *args):
+            seen_calls.append((sql, args))
+            return _FakePgCur()
+
+    compat = _PostgresConnCompat(_FakePgCon())
+    compat.execute(
+        "SELECT 1 FROM documents WHERE user_id=? AND purpose='baseline' AND verification LIKE '%SOURCE_VERIFIED%'",
+        (7,),
+    )
+    assert seen_calls[-1][0].endswith("LIKE '%%SOURCE_VERIFIED%%'")
+    assert seen_calls[-1][1] == ((7,),)
+
+    compat.execute("SELECT COUNT(*) FROM documents WHERE verification LIKE '%SOURCE_VERIFIED%'")
+    assert seen_calls[-1][0].endswith("LIKE '%SOURCE_VERIFIED%'")
+    assert seen_calls[-1][1] == ()
