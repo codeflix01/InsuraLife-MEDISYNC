@@ -519,3 +519,54 @@ def test_livekit_agent_auto_language_switch_and_med_safety_routing(tmp_path):
         await stop_livekit_call_session(db, sess["session_id"])
 
     asyncio.run(_run())
+
+
+def test_livekit_authenticated_bearer_session_ownership(monkeypatch):
+    import uuid
+    from fastapi import FastAPI
+    from fastapi.testclient import TestClient
+    import main as app_main
+
+    lk_settings = replace(
+        app_main.SETTINGS,
+        livekit_url="wss://medisync-test.livekit.cloud",
+        livekit_api_key="APIkeyTest123",
+        livekit_api_secret="SecretValueMustNeverLeakToFrontend1234567890",
+    )
+    monkeypatch.setattr(LiveKitVoiceSessionAgent, "run", lambda self: asyncio.sleep(0))
+    monkeypatch.setattr("livekit_service._delete_livekit_cloud_room", lambda *a, **kw: asyncio.sleep(0))
+
+    lk_app = FastAPI()
+    lk_app.include_router(
+        build_insuracall_router(app_main.DATABASE, None, lk_settings, app_main.user_from_token, lambda _u: {})
+    )
+    auth_client = TestClient(app_main.app)
+    lk_client = TestClient(lk_app)
+
+    u1 = f"lk_owner_{uuid.uuid4().hex[:8]}"
+    u2 = f"lk_other_{uuid.uuid4().hex[:8]}"
+    p = "LkOwnerPass!123"
+    r1 = auth_client.post("/api/auth/register", json={"username": u1, "password": p, "display_name": "LK Owner", "consent_phi": True})
+    r2 = auth_client.post("/api/auth/register", json={"username": u2, "password": p, "display_name": "LK Other", "consent_phi": True})
+    assert r1.status_code == 200 and r2.status_code == 200
+    hdr1 = {"Authorization": f"Bearer {r1.json()['token']}"}
+    hdr2 = {"Authorization": f"Bearer {r2.json()['token']}"}
+
+    try:
+        r_sess = lk_client.post("/api/insuracall/livekit/session", json={"language": "hi", "consent_transcript": True}, headers=hdr1)
+        assert r_sess.status_code == 200, r_sess.text
+        sess_data = r_sess.json()
+        sid = sess_data["session_id"]
+        assert sess_data["authenticated_caller"] is True
+
+        # Cross-account access using second user's Bearer token must fail closed with 403
+        assert lk_client.get(f"/api/insuracall/livekit/session/{sid}/metrics", headers=hdr2).status_code == 403
+        assert lk_client.post(f"/api/insuracall/livekit/session/{sid}/end", headers=hdr2).status_code == 403
+
+        # Owning user's Bearer token cleanly authorizes language switch, metrics, and session end
+        assert lk_client.post(f"/api/insuracall/livekit/session/{sid}/language", json={"language": "mr"}, headers=hdr1).status_code == 200
+        assert lk_client.get(f"/api/insuracall/livekit/session/{sid}/metrics", headers=hdr1).status_code == 200
+        assert lk_client.post(f"/api/insuracall/livekit/session/{sid}/end", headers=hdr1).status_code == 200
+    finally:
+        auth_client.post("/api/auth/delete-account", json={"confirm_text": "DELETE", "password": p}, headers=hdr1)
+        auth_client.post("/api/auth/delete-account", json={"confirm_text": "DELETE", "password": p}, headers=hdr2)

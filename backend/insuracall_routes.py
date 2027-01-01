@@ -475,10 +475,18 @@ def build_insuracall_router(database, orchestrator, settings, user_from_token, b
     def _optional_caller_user(authorization: str) -> dict[str, Any] | None:
         if not authorization or not authorization.startswith("Bearer "):
             return None
-        try:
-            return user_from_token(authorization)
-        except Exception:
+        token = authorization.split(" ", 1)[1].strip()
+        if not token:
             return None
+        try:
+            from fastapi.security import HTTPAuthorizationCredentials
+
+            return user_from_token(HTTPAuthorizationCredentials(scheme="Bearer", credentials=token))
+        except Exception:
+            try:
+                return user_from_token(authorization)
+            except Exception:
+                return None
 
     def _authorize_livekit_session(session_id: str, authorization: str, control_token: str) -> dict[str, Any]:
         with database.connect() as con:
